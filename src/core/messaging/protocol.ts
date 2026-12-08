@@ -11,7 +11,9 @@ import {
 import type {
   BackendMode,
   BackendStatus,
+  CipherCard,
   CipherDetail,
+  CipherIdentity,
   CipherSummary,
   CreateLoginInput,
   ItemSelection,
@@ -21,8 +23,9 @@ import type {
   UpdateLoginInput,
   VaultBackend,
 } from "../backend/types";
+import { CipherType } from "../crypto/cipher";
 import { CryptoError } from "../crypto/symmetric";
-import type { UserSettings } from "../session/session";
+import { isUrlBlocked, type UserSettings } from "../session/session";
 import {
   isHttpUrl,
   PendingSaveStore,
@@ -37,6 +40,7 @@ export type PrivilegedRequest =
   | { type: "vault/send-email-two-factor"; input: VerificationChallengeInput }
   | { type: "vault/resend-new-device-otp"; input: VerificationChallengeInput }
   | { type: "vault/unlock"; masterPassword?: string }
+  | { type: "vault/verify-master-password"; masterPassword: string }
   | { type: "vault/lock" }
   | { type: "vault/logout" }
   | { type: "vault/switch-account"; accountKey: string }
@@ -52,6 +56,8 @@ export type PrivilegedRequest =
   | { type: "vault/update-login"; input: UpdateLoginInput }
   | { type: "vault/delete-cipher"; id: string }
   | { type: "vault/fill-tab"; tabId: number; id: string; revision: string; frameId?: number }
+  | { type: "vault/fill-card"; tabId: number; id: string; frameId?: number }
+  | { type: "vault/fill-identity"; tabId: number; id: string; frameId?: number }
   | { type: "settings/get" }
   | { type: "settings/update"; patch: Partial<UserSettings> }
   | { type: "clipboard/schedule-clear" }
@@ -74,6 +80,16 @@ export interface ApplyFillMessage {
   password: string;
 }
 
+export interface ApplyCardFillMessage {
+  type: "content/apply-card-fill";
+  card: CipherCard;
+}
+
+export interface ApplyIdentityFillMessage {
+  type: "content/apply-identity-fill";
+  identity: CipherIdentity;
+}
+
 export interface ShowSavePromptMessage {
   type: "content/show-save-prompt";
   prompt: SavePromptMetadata;
@@ -84,12 +100,18 @@ export interface FillTabResult {
   totp?: TotpCode;
 }
 
+export interface StructuredFillTabResult {
+  filled: boolean;
+  filledCount: number;
+}
+
 export interface RequestResultMap {
   "vault/status": BackendStatus;
   "vault/login": StandaloneLoginResult;
   "vault/send-email-two-factor": { sent: true };
   "vault/resend-new-device-otp": { sent: true };
   "vault/unlock": BackendStatus;
+  "vault/verify-master-password": { valid: boolean };
   "vault/lock": BackendStatus;
   "vault/logout": BackendStatus;
   "vault/switch-account": BackendStatus;
@@ -105,6 +127,8 @@ export interface RequestResultMap {
   "vault/update-login": CipherDetail;
   "vault/delete-cipher": { deleted: true };
   "vault/fill-tab": FillTabResult;
+  "vault/fill-card": StructuredFillTabResult;
+  "vault/fill-identity": StructuredFillTabResult;
   "settings/get": UserSettings;
   "settings/update": UserSettings;
   "clipboard/schedule-clear": { scheduled: boolean };
@@ -138,7 +162,11 @@ export interface TabsAdapter {
   get(tabId: number): Promise<{ id?: number; url?: string }>;
   sendMessage(
     tabId: number,
-    message: ApplyFillMessage | ShowSavePromptMessage,
+    message:
+      | ApplyFillMessage
+      | ApplyCardFillMessage
+      | ApplyIdentityFillMessage
+      | ShowSavePromptMessage,
     options?: { frameId?: number },
   ): Promise<unknown>;
 }
@@ -310,6 +338,18 @@ export function createMessageRouter(
           );
           await onStateChange?.();
           return okResponse(status);
+        }
+
+        case "vault/verify-master-password": {
+          const req = message as Extract<
+            PrivilegedRequest,
+            { type: "vault/verify-master-password" }
+          >;
+          const standalone = await getStandalone();
+          const valid = await standalone.verifyMasterPassword(
+            typeof req.masterPassword === "string" ? req.masterPassword : "",
+          );
+          return okResponse({ valid });
         }
 
         case "vault/lock": {
@@ -486,6 +526,82 @@ export function createMessageRouter(
           return okResponse<FillTabResult>({ filled, ...(totp ? { totp } : {}) });
         }
 
+        case "vault/fill-card": {
+          const req = message as Extract<PrivilegedRequest, { type: "vault/fill-card" }>;
+          if (!tabs) {
+            return errorResponse("UNAVAILABLE", "Tabs API is not available.");
+          }
+          if (req.frameId !== undefined && req.frameId !== 0) {
+            return errorResponse(
+              "FORBIDDEN",
+              "Only top-level frames can be filled via vault/fill-card.",
+            );
+          }
+          const tab = await tabs.get(req.tabId);
+          if (!tab.url) {
+            return errorResponse("INVALID_URL", "Target tab has no URL.");
+          }
+          const standalone = await getStandalone();
+          const cipher = await standalone.getCipher(req.id);
+          if (cipher.type !== CipherType.Card || !cipher.card) {
+            return errorResponse("INVALID_INPUT", "Selected item is not a card.");
+          }
+          const fillMessage: ApplyCardFillMessage = {
+            type: "content/apply-card-fill",
+            card: cipher.card,
+          };
+          const fillResponse = await tabs.sendMessage(req.tabId, fillMessage, { frameId: 0 });
+          const filled =
+            isRecord(fillResponse) && typeof fillResponse.filled === "boolean"
+              ? fillResponse.filled
+              : false;
+          const filledCount =
+            isRecord(fillResponse) && typeof fillResponse.filledCount === "number"
+              ? fillResponse.filledCount
+              : filled
+                ? 1
+                : 0;
+          return okResponse<StructuredFillTabResult>({ filled, filledCount });
+        }
+
+        case "vault/fill-identity": {
+          const req = message as Extract<PrivilegedRequest, { type: "vault/fill-identity" }>;
+          if (!tabs) {
+            return errorResponse("UNAVAILABLE", "Tabs API is not available.");
+          }
+          if (req.frameId !== undefined && req.frameId !== 0) {
+            return errorResponse(
+              "FORBIDDEN",
+              "Only top-level frames can be filled via vault/fill-identity.",
+            );
+          }
+          const tab = await tabs.get(req.tabId);
+          if (!tab.url) {
+            return errorResponse("INVALID_URL", "Target tab has no URL.");
+          }
+          const standalone = await getStandalone();
+          const cipher = await standalone.getCipher(req.id);
+          if (cipher.type !== CipherType.Identity || !cipher.identity) {
+            return errorResponse("INVALID_INPUT", "Selected item is not an identity.");
+          }
+          const fillMessage: ApplyIdentityFillMessage = {
+            type: "content/apply-identity-fill",
+            identity: cipher.identity,
+          };
+          const fillResponse = await tabs.sendMessage(req.tabId, fillMessage, { frameId: 0 });
+          const filled =
+            isRecord(fillResponse) && typeof fillResponse.filled === "boolean"
+              ? fillResponse.filled
+              : false;
+          const filledCount =
+            isRecord(fillResponse) && typeof fillResponse.filledCount === "number"
+              ? fillResponse.filledCount
+              : filled
+                ? 1
+                : 0;
+          return okResponse<StructuredFillTabResult>({ filled, filledCount });
+        }
+
         case "settings/get":
           return okResponse(await getSettings());
 
@@ -551,6 +667,9 @@ export function createMessageRouter(
           if (!url) {
             return errorResponse("INVALID_URL", "Sender URL is unavailable.");
           }
+          if (isUrlBlocked(url, settings.blockedDomains)) {
+            return errorResponse("INLINE_DISABLED", "Inline autofill is disabled for this domain.");
+          }
           const active = await getActive();
           return okResponse(await active.listMatches(url));
         }
@@ -573,6 +692,14 @@ export function createMessageRouter(
           }
           const selection: ItemSelection = { url, id, revision };
           const active = await getActive();
+          const matches = await active.listMatches(url);
+          const matched = matches.find((item) => item.id === id);
+          if (matched?.reprompt) {
+            return errorResponse(
+              "REPROMPT_REQUIRED",
+              "Open GoVault to verify your master password before filling this item.",
+            );
+          }
           const secret = await active.getLoginSecret(selection);
 
           const settings = await getSettings();
@@ -612,7 +739,11 @@ export function createMessageRouter(
 
           const settings = await getSettings();
           const active = await getActive();
-          if (!settings.savePromptEnabled || !active.capabilities.canEditVault) {
+          if (
+            !settings.savePromptEnabled ||
+            !active.capabilities.canEditVault ||
+            isUrlBlocked(senderUrl, settings.blockedDomains)
+          ) {
             return okResponse({ prompt: null });
           }
 

@@ -9,8 +9,10 @@ import {
   Lock,
   LogOut,
   Monitor,
+  Plus,
   RefreshCw,
   Unlink,
+  X,
 } from "lucide-vue-next";
 import { Separator, SwitchRoot, SwitchThumb } from "reka-ui";
 import { generatePairingCode } from "../../src/core/backend/native-bridge";
@@ -19,6 +21,7 @@ import {
   type BackendMode,
   type BackendStatus,
 } from "../../src/core/backend/types";
+import { normalizeBlockedDomain } from "../../src/core/session/blocked-domains";
 import type { AutoLockTimeout, UserSettings } from "../../src/core/session/session";
 import type { UriMatchMode } from "../../src/core/uri/match";
 import BrandEmblem from "../../src/ui/BrandEmblem.vue";
@@ -39,7 +42,10 @@ const settings = ref<UserSettings>({
   savePromptEnabled: true,
   copyTotpOnAutofill: false,
   clipboardClearDelaySeconds: 30,
+  blockedDomains: [],
 });
+
+const blockedDomainInput = ref("");
 
 const loading = ref(true);
 const syncing = ref(false);
@@ -165,6 +171,27 @@ function onUriMatchChange(event: Event) {
 function onClipboardDelayChange(event: Event) {
   const value = Number((event.target as HTMLSelectElement).value);
   void updateSetting({ clipboardClearDelaySeconds: value });
+}
+
+async function addBlockedDomain() {
+  const normalized = normalizeBlockedDomain(blockedDomainInput.value);
+  if (!normalized) {
+    message.value = { kind: "error", text: "Enter a valid domain, such as example.com." };
+    return;
+  }
+  blockedDomainInput.value = "";
+  if (settings.value.blockedDomains.includes(normalized)) {
+    return;
+  }
+  await updateSetting({
+    blockedDomains: [...settings.value.blockedDomains, normalized],
+  });
+}
+
+async function removeBlockedDomain(domain: string) {
+  await updateSetting({
+    blockedDomains: settings.value.blockedDomains.filter((d) => d !== domain),
+  });
 }
 
 async function syncVault() {
@@ -823,6 +850,56 @@ onUnmounted(() => {
                 {{ opt.label }}
               </option>
             </select>
+          </div>
+
+          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+
+          <div class="px-4 py-3">
+            <label for="opt-blocked-domain" class="block text-[13px] font-medium text-[var(--gv-fg)]">
+              Blocked domains
+            </label>
+            <p class="text-xs text-[var(--gv-fg2)]">
+              Hide inline autofill and save prompts on these domains and their subdomains.
+            </p>
+            <form class="mt-2.5 flex items-center gap-2" @submit.prevent="addBlockedDomain">
+              <input
+                id="opt-blocked-domain"
+                v-model="blockedDomainInput"
+                type="text"
+                placeholder="example.com"
+                autocomplete="off"
+                spellcheck="false"
+                class="gv-input flex-1 text-xs"
+              />
+              <button
+                type="submit"
+                class="gv-btn-secondary shrink-0"
+                :disabled="saving || !blockedDomainInput.trim()"
+              >
+                <Plus :size="13" />
+                <span>Add</span>
+              </button>
+            </form>
+            <ul
+              v-if="settings.blockedDomains.length > 0"
+              class="mt-2.5 flex flex-wrap gap-1.5"
+            >
+              <li
+                v-for="domain in settings.blockedDomains"
+                :key="domain"
+                class="inline-flex items-center gap-1 rounded-md border border-[var(--gv-line)] bg-[var(--gv-panel)] px-2 py-0.5 text-xs text-[var(--gv-fg)]"
+              >
+                <span class="gv-mono">{{ domain }}</span>
+                <button
+                  type="button"
+                  class="rounded p-0.5 text-[var(--gv-fg3)] hover:text-[var(--gv-danger)]"
+                  :aria-label="'Remove ' + domain"
+                  @click="removeBlockedDomain(domain)"
+                >
+                  <X :size="12" />
+                </button>
+              </li>
+            </ul>
           </div>
         </section>
 

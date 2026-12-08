@@ -6,7 +6,17 @@ export {
   type DetectedLoginFields,
   type LoginInputClassification,
 } from "./detect";
-export { applyLoginFill, setInputValue, type FillResult, type LoginCredentials } from "./fill";
+export {
+  applyCardFill,
+  applyIdentityFill,
+  applyLoginFill,
+  setInputValue,
+  type CardFillData,
+  type FillResult,
+  type IdentityFillData,
+  type LoginCredentials,
+  type StructuredFillResult,
+} from "./fill";
 export {
   createInlineAutofillController,
   type InlineAutofillController,

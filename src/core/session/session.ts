@@ -8,6 +8,13 @@ import {
 } from "../crypto/symmetric";
 import type { KeyValueStorage } from "../storage/snapshot";
 import { isValidUriMatchMode, UriMatchMode } from "../uri/match";
+import {
+  isUrlBlocked,
+  normalizeBlockedDomain,
+  normalizeBlockedDomains,
+} from "./blocked-domains";
+
+export { isUrlBlocked, normalizeBlockedDomain, normalizeBlockedDomains };
 
 export const SESSION_STORAGE_KEY = "govault.unlockedSession.v1";
 export const SETTINGS_STORAGE_KEY = "govault.userSettings.v1";
@@ -33,6 +40,7 @@ export interface UserSettings {
   savePromptEnabled: boolean;
   copyTotpOnAutofill: boolean;
   clipboardClearDelaySeconds: number;
+  blockedDomains: string[];
 }
 
 export const DEFAULT_USER_SETTINGS: Readonly<UserSettings> = Object.freeze({
@@ -44,6 +52,7 @@ export const DEFAULT_USER_SETTINGS: Readonly<UserSettings> = Object.freeze({
   savePromptEnabled: true,
   copyTotpOnAutofill: false,
   clipboardClearDelaySeconds: 30,
+  blockedDomains: [],
 });
 
 export interface SessionStorageAdapter extends KeyValueStorage {
@@ -215,7 +224,7 @@ function isValidBackendMode(value: unknown): value is BackendMode {
 
 function sanitizeSettings(raw: unknown): UserSettings {
   if (!isRecord(raw)) {
-    return { ...DEFAULT_USER_SETTINGS };
+    return { ...DEFAULT_USER_SETTINGS, blockedDomains: [] };
   }
 
   const backendMode = isValidBackendMode(raw.backendMode)
@@ -255,6 +264,8 @@ function sanitizeSettings(raw: unknown): UserSettings {
       ? raw.clipboardClearDelaySeconds
       : DEFAULT_USER_SETTINGS.clipboardClearDelaySeconds;
 
+  const blockedDomains = normalizeBlockedDomains(raw.blockedDomains);
+
   return {
     backendMode,
     autoLockTimeout,
@@ -264,6 +275,7 @@ function sanitizeSettings(raw: unknown): UserSettings {
     savePromptEnabled,
     copyTotpOnAutofill,
     clipboardClearDelaySeconds,
+    blockedDomains,
   };
 }
 

@@ -136,6 +136,7 @@ describe("SettingsStore and auto-lock helpers", () => {
       savePromptEnabled: false,
       copyTotpOnAutofill: true,
       clipboardClearDelaySeconds: 45,
+      blockedDomains: [],
     });
     expect(await settings.load()).toEqual(updated);
 

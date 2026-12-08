@@ -1,6 +1,8 @@
 export {
   createMessageRouter,
+  type ApplyCardFillMessage,
   type ApplyFillMessage,
+  type ApplyIdentityFillMessage,
   type ContentRequest,
   type FillTabResult,
   type MessageError,
@@ -10,5 +12,6 @@ export {
   type PrivilegedRequest,
   type RequestResultMap,
   type RuntimeRequest,
+  type StructuredFillTabResult,
   type TabsAdapter,
 } from "./protocol";

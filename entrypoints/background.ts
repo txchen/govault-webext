@@ -292,8 +292,9 @@ export default defineBackground(() => {
         }
 
         const visibleMatches = matches.slice(0, MENU_MAX_ITEMS);
+        const fillableMatches = visibleMatches.filter((match) => !match.reprompt);
         if (visibleMatches.length > 0) {
-          for (const match of visibleMatches) {
+          for (const match of fillableMatches) {
             browser.contextMenus.create({
               id: `${MENU_FILL_PREFIX}${match.id}`,
               parentId: MENU_ROOT_ID,
@@ -302,14 +303,17 @@ export default defineBackground(() => {
             });
           }
 
-          browser.contextMenus.create({
-            id: "govault-sep-copy",
-            parentId: MENU_ROOT_ID,
-            type: "separator",
-            contexts: ["page", "editable"],
-          });
+          const top = fillableMatches[0] ?? visibleMatches[0]!;
+          const hasCopyItems = Boolean(top.username) || !top.reprompt;
+          if (fillableMatches.length > 0 && hasCopyItems) {
+            browser.contextMenus.create({
+              id: "govault-sep-copy",
+              parentId: MENU_ROOT_ID,
+              type: "separator",
+              contexts: ["page", "editable"],
+            });
+          }
 
-          const top = visibleMatches[0]!;
           if (top.username) {
             browser.contextMenus.create({
               id: `${MENU_COPY_USER_PREFIX}${top.id}`,
@@ -318,18 +322,28 @@ export default defineBackground(() => {
               contexts: ["page", "editable"],
             });
           }
-          browser.contextMenus.create({
-            id: `${MENU_COPY_PASS_PREFIX}${top.id}`,
-            parentId: MENU_ROOT_ID,
-            title: `Copy password (${top.name})`,
-            contexts: ["page", "editable"],
-          });
-          if (top.hasTotp) {
+          if (!top.reprompt) {
             browser.contextMenus.create({
-              id: `${MENU_COPY_TOTP_PREFIX}${top.id}`,
+              id: `${MENU_COPY_PASS_PREFIX}${top.id}`,
               parentId: MENU_ROOT_ID,
-              title: `Copy TOTP code (${top.name})`,
+              title: `Copy password (${top.name})`,
               contexts: ["page", "editable"],
+            });
+            if (top.hasTotp) {
+              browser.contextMenus.create({
+                id: `${MENU_COPY_TOTP_PREFIX}${top.id}`,
+                parentId: MENU_ROOT_ID,
+                title: `Copy TOTP code (${top.name})`,
+                contexts: ["page", "editable"],
+              });
+            }
+          } else if (fillableMatches.length === 0) {
+            browser.contextMenus.create({
+              id: "govault-reprompt-info",
+              parentId: MENU_ROOT_ID,
+              title: "Open GoVault to verify master password",
+              contexts: ["page", "editable"],
+              enabled: false,
             });
           }
         } else {
@@ -407,7 +421,7 @@ export default defineBackground(() => {
         return;
       }
       const matches = await backendManager.listMatches(activeTab.url);
-      const top = matches[0];
+      const top = matches.find((item) => !item.reprompt);
       if (!top) {
         return;
       }
@@ -441,7 +455,7 @@ export default defineBackground(() => {
       if (menuId.startsWith(MENU_FILL_PREFIX)) {
         const id = menuId.slice(MENU_FILL_PREFIX.length);
         const match = matches.find((item) => item.id === id);
-        if (match) {
+        if (match && !match.reprompt) {
           await fillMatchInTab(tabId, tabUrl, match);
         }
         return;
@@ -459,7 +473,7 @@ export default defineBackground(() => {
       if (menuId.startsWith(MENU_COPY_PASS_PREFIX)) {
         const id = menuId.slice(MENU_COPY_PASS_PREFIX.length);
         const match = matches.find((item) => item.id === id);
-        if (match) {
+        if (match && !match.reprompt) {
           const secret = await backendManager.getLoginSecret({
             url: tabUrl,
             id: match.id,
@@ -475,7 +489,7 @@ export default defineBackground(() => {
       if (menuId.startsWith(MENU_COPY_TOTP_PREFIX)) {
         const id = menuId.slice(MENU_COPY_TOTP_PREFIX.length);
         const match = matches.find((item) => item.id === id);
-        if (match) {
+        if (match && !match.reprompt) {
           const totp = await backendManager.getTotp({
             url: tabUrl,
             id: match.id,

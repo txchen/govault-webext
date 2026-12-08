@@ -89,6 +89,31 @@ export interface CipherUri {
   match?: number | null;
 }
 
+export interface CipherCard {
+  cardholderName?: string;
+  number?: string;
+  brand?: string;
+  expMonth?: string;
+  expYear?: string;
+  code?: string;
+}
+
+export interface CipherIdentity {
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
+  address1?: string;
+  address2?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  country?: string;
+  company?: string;
+  username?: string;
+}
+
 export interface CipherDetail extends CipherSummary {
   username?: string;
   password?: string;
@@ -96,6 +121,8 @@ export interface CipherDetail extends CipherSummary {
   passwordHidden?: boolean;
   notes?: string;
   uris: CipherUri[];
+  card?: CipherCard;
+  identity?: CipherIdentity;
 }
 
 export interface CreateLoginInput {

@@ -47,7 +47,7 @@ function fieldMetadata(input: HTMLInputElement): string {
     .replace(/_/g, " ");
 }
 
-function hasLayoutEngine(doc: Document): boolean {
+export function hasLayoutEngine(doc: Document): boolean {
   const body = doc.body;
   if (!body) {
     return false;

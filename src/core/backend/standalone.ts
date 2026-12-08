@@ -10,7 +10,7 @@ import {
   type TwoFactorLogin,
 } from "../api/client";
 import { resolveEndpoints, type ServerEndpointInput } from "../api/endpoints";
-import { zeroBytes } from "../crypto/bytes";
+import { constantTimeEqual, zeroBytes } from "../crypto/bytes";
 import {
   CipherType,
   decryptCipher,
@@ -25,6 +25,7 @@ import { unwrapOrganizationKeys } from "../crypto/rsa";
 import {
   CryptoError,
   decryptUserKey,
+  symmetricKeyToBytes,
   zeroSymmetricKey,
   type SymmetricKey,
 } from "../crypto/symmetric";
@@ -60,7 +61,9 @@ import type {
   AccountSummary,
   BackendCapabilities,
   BackendStatus,
+  CipherCard,
   CipherDetail,
+  CipherIdentity,
   CipherSummary,
   CipherUri,
   CreateLoginInput,
@@ -315,6 +318,45 @@ function toMatchSummary(cipher: CipherRecord): MatchSummary {
   };
 }
 
+function extractCard(cipher: CipherRecord): CipherCard | undefined {
+  if (cipher.type !== CipherType.Card || !cipher.card) {
+    return undefined;
+  }
+  const c = cipher.card;
+  const card: CipherCard = {
+    ...(c.cardholderName ? { cardholderName: c.cardholderName } : {}),
+    ...(c.number ? { number: c.number } : {}),
+    ...(c.brand ? { brand: c.brand } : {}),
+    ...(c.expMonth ? { expMonth: c.expMonth } : {}),
+    ...(c.expYear ? { expYear: c.expYear } : {}),
+    ...(c.code ? { code: c.code } : {}),
+  };
+  return Object.keys(card).length > 0 ? card : undefined;
+}
+
+function extractIdentity(cipher: CipherRecord): CipherIdentity | undefined {
+  if (cipher.type !== CipherType.Identity || !cipher.identity) {
+    return undefined;
+  }
+  const id = cipher.identity;
+  const identity: CipherIdentity = {
+    ...(id.firstName ? { firstName: id.firstName } : {}),
+    ...(id.middleName ? { middleName: id.middleName } : {}),
+    ...(id.lastName ? { lastName: id.lastName } : {}),
+    ...(id.email ? { email: id.email } : {}),
+    ...(id.phone ? { phone: id.phone } : {}),
+    ...(id.address1 ? { address1: id.address1 } : {}),
+    ...(id.address2 ? { address2: id.address2 } : {}),
+    ...(id.city ? { city: id.city } : {}),
+    ...(id.state ? { state: id.state } : {}),
+    ...(id.postalCode ? { postalCode: id.postalCode } : {}),
+    ...(id.country ? { country: id.country } : {}),
+    ...(id.company ? { company: id.company } : {}),
+    ...(id.username ? { username: id.username } : {}),
+  };
+  return Object.keys(identity).length > 0 ? identity : undefined;
+}
+
 function toCipherDetail(
   cipher: CipherRecord,
   collectionsById: ReadonlyMap<string, SyncCollection>,
@@ -331,6 +373,8 @@ function toCipherDetail(
           ...(entry.match !== undefined ? { match: entry.match } : {}),
         }))
     : [];
+  const card = extractCard(cipher);
+  const identity = extractIdentity(cipher);
 
   return {
     ...toCipherSummary(cipher),
@@ -340,6 +384,8 @@ function toCipherDetail(
     ...(hidden ? { passwordHidden: true } : {}),
     ...(cipher.notes ? { notes: cipher.notes } : {}),
     uris,
+    ...(card ? { card } : {}),
+    ...(identity ? { identity } : {}),
   };
 }
 
@@ -821,6 +867,44 @@ export class StandaloneBackend implements VaultBackend {
     await this.lock();
     await this.snapshotStore.setActiveAccount(trimmedKey);
     return this.getStatus();
+  }
+
+  async verifyMasterPassword(password: string): Promise<boolean> {
+    const unlocked = await this.ensureUnlocked();
+    if (!password) {
+      return false;
+    }
+
+    const masterKey = await deriveMasterKey(
+      password,
+      unlocked.snapshot.email,
+      unlocked.snapshot.kdf,
+    );
+    let candidateKey: SymmetricKey | null = null;
+    let candidateBytes: Uint8Array | null = null;
+    let sessionBytes: Uint8Array | null = null;
+    try {
+      candidateKey = await decryptUserKey(unlocked.snapshot.protectedKey, masterKey);
+      candidateBytes = symmetricKeyToBytes(candidateKey);
+      sessionBytes = symmetricKeyToBytes(unlocked.session.userKey);
+      return constantTimeEqual(candidateBytes, sessionBytes);
+    } catch (err) {
+      if (err instanceof CryptoError) {
+        return false;
+      }
+      throw err;
+    } finally {
+      if (candidateBytes) {
+        zeroBytes(candidateBytes);
+      }
+      if (sessionBytes) {
+        zeroBytes(sessionBytes);
+      }
+      if (candidateKey) {
+        zeroSymmetricKey(candidateKey);
+      }
+      zeroBytes(masterKey);
+    }
   }
 
   async lock(): Promise<void> {

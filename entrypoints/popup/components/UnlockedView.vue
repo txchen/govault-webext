@@ -33,6 +33,7 @@ import AccountSwitcher from "./AccountSwitcher.vue";
 import CipherEditorView from "./CipherEditorView.vue";
 import GeneratorView from "./GeneratorView.vue";
 import ItemDetailView from "./ItemDetailView.vue";
+import RepromptDialog from "./RepromptDialog.vue";
 
 const props = defineProps<{
   status: BackendStatus;
@@ -57,8 +58,37 @@ const editingCipher = ref<CipherDetail | null>(null);
 const loadingMatches = ref(true);
 const syncing = ref(false);
 const banner = ref<{ kind: "error" | "info"; text: string } | null>(null);
+const repromptOpen = ref(false);
+const repromptLabel = ref("");
+let pendingRepromptAction: (() => void) | null = null;
 let bannerTimer: ReturnType<typeof setTimeout> | null = null;
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function requireReprompt(
+  reprompt: boolean,
+  label: string,
+  action: () => void,
+) {
+  if (!reprompt || !props.status.capabilities.canManageAuthLocally) {
+    action();
+    return;
+  }
+  repromptLabel.value = label;
+  pendingRepromptAction = action;
+  repromptOpen.value = true;
+}
+
+function handleRepromptVerified() {
+  repromptOpen.value = false;
+  const action = pendingRepromptAction;
+  pendingRepromptAction = null;
+  action?.();
+}
+
+function handleRepromptCancel() {
+  repromptOpen.value = false;
+  pendingRepromptAction = null;
+}
 
 const activeHost = computed(() => {
   if (!activeTab.value?.url) {
@@ -162,7 +192,55 @@ async function fillMatch(id: string, revision: string) {
 }
 
 async function fillFromDetail(cipher: CipherDetail) {
+  if (!activeTab.value) {
+    showBanner("error", "No active tab to fill.");
+    return;
+  }
+  if (cipher.type === 3) {
+    try {
+      const result = await sendRequest({
+        type: "vault/fill-card",
+        tabId: activeTab.value.id,
+        id: cipher.id,
+      });
+      if (!result.filled) {
+        showBanner("error", "No card fields found on this page.");
+        return;
+      }
+      showBanner("info", "Filled card details.");
+    } catch (err) {
+      showBanner("error", err instanceof Error ? err.message : "Autofill failed on this page.");
+    }
+    return;
+  }
+  if (cipher.type === 4) {
+    try {
+      const result = await sendRequest({
+        type: "vault/fill-identity",
+        tabId: activeTab.value.id,
+        id: cipher.id,
+      });
+      if (!result.filled) {
+        showBanner("error", "No identity fields found on this page.");
+        return;
+      }
+      showBanner("info", "Filled identity details.");
+    } catch (err) {
+      showBanner("error", err instanceof Error ? err.message : "Autofill failed on this page.");
+    }
+    return;
+  }
   await fillMatch(cipher.id, cipher.revision);
+}
+
+function handleFillMatch(match: MatchSummary) {
+  requireReprompt(
+    match.reprompt,
+    "Enter your master password to autofill this item.",
+    () => {
+      void fillMatch(match.id, match.revision);
+    },
+  );
 }
 
 function openDetail(id: string) {
@@ -216,6 +294,26 @@ async function copyMatchUsername(match: MatchSummary) {
   } catch {
     showBanner("error", "Could not copy username.");
   }
+}
+
+function handleCopyMatchPassword(match: MatchSummary) {
+  requireReprompt(
+    match.reprompt,
+    "Enter your master password to copy this password.",
+    () => {
+      void copyMatchPassword(match);
+    },
+  );
+}
+
+function handleCopyMatchTotp(match: MatchSummary) {
+  requireReprompt(
+    match.reprompt,
+    "Enter your master password to copy this verification code.",
+    () => {
+      void copyMatchTotp(match);
+    },
+  );
 }
 
 async function copyMatchPassword(match: MatchSummary) {
@@ -320,6 +418,7 @@ onUnmounted(() => {
     v-else-if="subView === 'detail' && selectedCipherId"
     :cipher-id="selectedCipherId"
     :can-fill-tab="Boolean(activeTab) && matchingIds.has(selectedCipherId)"
+    :has-active-tab="Boolean(activeTab)"
     :can-edit="status.capabilities.canEditVault"
     @back="
       selectedCipherId = null;
@@ -521,7 +620,7 @@ onUnmounted(() => {
                   type="button"
                   class="rounded-md bg-[var(--gv-accent-soft)] px-2 py-1 text-[11.5px] font-medium text-[var(--gv-accent)] transition-colors hover:bg-[var(--gv-accent)] hover:text-white"
                   :aria-label="'Fill ' + match.name"
-                  @click="fillMatch(match.id, match.revision)"
+                  @click="handleFillMatch(match)"
                 >
                   <span class="inline-flex items-center gap-1">
                     <Wand2 :size="12" />
@@ -543,7 +642,7 @@ onUnmounted(() => {
                   class="gv-btn-ghost px-1.5"
                   title="Copy password"
                   :aria-label="'Copy password for ' + match.name"
-                  @click="copyMatchPassword(match)"
+                  @click="handleCopyMatchPassword(match)"
                 >
                   <KeyRound :size="13" />
                 </button>
@@ -553,7 +652,7 @@ onUnmounted(() => {
                   class="gv-btn-ghost px-1.5 text-[var(--gv-accent)]"
                   title="Copy TOTP code"
                   :aria-label="'Copy TOTP for ' + match.name"
-                  @click="copyMatchTotp(match)"
+                  @click="handleCopyMatchTotp(match)"
                 >
                   <ShieldCheck :size="13" />
                 </button>
@@ -615,5 +714,12 @@ onUnmounted(() => {
         </ul>
       </div>
     </div>
+
+    <RepromptDialog
+      :open="repromptOpen"
+      :action-label="repromptLabel"
+      @verified="handleRepromptVerified"
+      @cancel="handleRepromptCancel"
+    />
   </section>
 </template>

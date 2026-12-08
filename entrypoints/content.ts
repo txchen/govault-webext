@@ -1,4 +1,4 @@
-import { applyLoginFill } from "../src/autofill/fill";
+import { applyCardFill, applyIdentityFill, applyLoginFill } from "../src/autofill/fill";
 import {
   createInlineAutofillController,
   type InlineAutofillTransport,
@@ -7,12 +7,23 @@ import {
   createSavePromptController,
   type SavePromptTransport,
 } from "../src/autofill/save-prompt";
+import type { CipherCard, CipherIdentity } from "../src/core/backend/types";
 import type { SavePromptMetadata } from "../src/core/messaging/pending-save";
 
 interface ApplyFillPayload {
   type: "content/apply-fill";
   username: string;
   password: string;
+}
+
+interface ApplyCardFillPayload {
+  type: "content/apply-card-fill";
+  card: CipherCard;
+}
+
+interface ApplyIdentityFillPayload {
+  type: "content/apply-identity-fill";
+  identity: CipherIdentity;
 }
 
 interface ShowSavePromptPayload {
@@ -28,6 +39,28 @@ function isApplyFillMessage(message: unknown): message is ApplyFillPayload {
     m.type === "content/apply-fill" &&
     typeof m.username === "string" &&
     typeof m.password === "string"
+  );
+}
+
+function isApplyCardFillMessage(message: unknown): message is ApplyCardFillPayload {
+  const m = message as Record<string, unknown> | null;
+  return (
+    typeof m === "object" &&
+    m !== null &&
+    m.type === "content/apply-card-fill" &&
+    typeof m.card === "object" &&
+    m.card !== null
+  );
+}
+
+function isApplyIdentityFillMessage(message: unknown): message is ApplyIdentityFillPayload {
+  const m = message as Record<string, unknown> | null;
+  return (
+    typeof m === "object" &&
+    m !== null &&
+    m.type === "content/apply-identity-fill" &&
+    typeof m.identity === "object" &&
+    m.identity !== null
   );
 }
 
@@ -83,6 +116,16 @@ export default defineContentScript({
       if (isApplyFillMessage(message)) {
         inlineController.dismiss();
         sendResponse(applyLoginFill(document, message));
+        return;
+      }
+      if (isApplyCardFillMessage(message)) {
+        inlineController.dismiss();
+        sendResponse(applyCardFill(document, message.card));
+        return;
+      }
+      if (isApplyIdentityFillMessage(message)) {
+        inlineController.dismiss();
+        sendResponse(applyIdentityFill(document, message.identity));
         return;
       }
       if (isShowSavePromptMessage(message)) {
