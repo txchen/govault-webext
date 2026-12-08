@@ -9,6 +9,7 @@ import UnlockedView from "./components/UnlockedView.vue";
 const status = ref<BackendStatus>({
   mode: "standalone",
   state: "signed_out",
+  accounts: [],
   unlockMethods: ["master_password"],
   capabilities: {
     canSearchAll: true,
@@ -20,6 +21,8 @@ const status = ref<BackendStatus>({
   },
 });
 
+const addingAccount = ref(false);
+
 async function refreshStatus() {
   try {
     status.value = await sendRequest({ type: "vault/status" });
@@ -30,6 +33,28 @@ async function refreshStatus() {
 
 function handleStatusChange(next: BackendStatus) {
   status.value = next;
+  if (next.state === "signed_out") {
+    addingAccount.value = false;
+  }
+}
+
+function handleAuthenticated(next: BackendStatus) {
+  status.value = next;
+  addingAccount.value = false;
+}
+
+async function handleSwitchAccount(accountKey: string) {
+  if (accountKey === status.value.activeAccountKey) {
+    addingAccount.value = false;
+    return;
+  }
+  try {
+    const next = await sendRequest({ type: "vault/switch-account", accountKey });
+    status.value = next;
+    addingAccount.value = false;
+  } catch {
+    // Keep current view if switch fails.
+  }
 }
 
 let unsubscribeStatus: (() => void) | null = null;
@@ -49,17 +74,31 @@ onUnmounted(() => {
   <main
     class="flex h-[520px] w-[360px] flex-col overflow-hidden bg-[var(--gv-canvas)] text-[var(--gv-fg)]"
   >
+    <SignInView
+      v-if="status.state === 'signed_out' || addingAccount"
+      :accounts="status.accounts ?? []"
+      :active-account-key="status.activeAccountKey"
+      :can-cancel="addingAccount && status.state !== 'signed_out'"
+      @authenticated="handleAuthenticated"
+      @cancel="addingAccount = false"
+      @switch-account="handleSwitchAccount"
+    />
     <UnlockedView
-      v-if="status.state === 'unlocked'"
+      v-else-if="status.state === 'unlocked'"
+      :key="status.activeAccountKey ?? 'none'"
       :status="status"
       @status-updated="handleStatusChange"
+      @switch-account="handleSwitchAccount"
+      @add-account="addingAccount = true"
     />
     <LockedView
-      v-else-if="status.state === 'locked'"
+      v-else
+      :key="status.activeAccountKey ?? 'none'"
       :status="status"
       @unlocked="handleStatusChange"
       @signed-out="handleStatusChange"
+      @switch-account="handleSwitchAccount"
+      @add-account="addingAccount = true"
     />
-    <SignInView v-else @authenticated="handleStatusChange" />
   </main>
 </template>

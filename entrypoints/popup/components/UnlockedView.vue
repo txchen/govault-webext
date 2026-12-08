@@ -29,6 +29,7 @@ import {
   sendRequest,
   type ActiveTabInfo,
 } from "../../../src/ui/runtime";
+import AccountSwitcher from "./AccountSwitcher.vue";
 import CipherEditorView from "./CipherEditorView.vue";
 import GeneratorView from "./GeneratorView.vue";
 import ItemDetailView from "./ItemDetailView.vue";
@@ -39,6 +40,8 @@ defineProps<{
 
 const emit = defineEmits<{
   statusUpdated: [status: BackendStatus];
+  switchAccount: [accountKey: string];
+  addAccount: [];
 }>();
 
 type SubView = "list" | "detail" | "generator" | "create" | "edit";
@@ -300,14 +303,21 @@ onUnmounted(() => {
 
   <section v-else class="flex h-full flex-col">
     <header
-      class="flex items-center justify-between gap-2 border-b border-[var(--gv-line)] bg-[var(--gv-surface)] px-3 py-2.5"
+      class="flex items-center justify-between gap-1.5 border-b border-[var(--gv-line)] bg-[var(--gv-surface)] px-3 py-2.5"
     >
-      <div class="flex items-center gap-2">
-        <BrandEmblem :size="22" />
-        <h1 class="text-sm font-semibold tracking-tight text-[var(--gv-fg)]">GoVault</h1>
+      <div class="flex min-w-0 flex-1 items-center gap-1.5">
+        <BrandEmblem :size="22" class="shrink-0" />
+        <AccountSwitcher
+          compact
+          :accounts="status.accounts ?? []"
+          :active-account-key="status.activeAccountKey"
+          :fallback-label="status.accountLabel || status.email || 'GoVault'"
+          @switch="emit('switchAccount', $event)"
+          @add-account="emit('addAccount')"
+        />
       </div>
 
-      <div class="flex items-center gap-0.5">
+      <div class="flex shrink-0 items-center gap-0.5">
         <button
           v-if="status.capabilities.canEditVault"
           type="button"

@@ -35,6 +35,8 @@ export type PrivilegedRequest =
   | { type: "vault/unlock"; masterPassword?: string }
   | { type: "vault/lock" }
   | { type: "vault/logout" }
+  | { type: "vault/switch-account"; accountKey: string }
+  | { type: "vault/remove-account"; accountKey: string }
   | { type: "vault/sync" }
   | { type: "vault/matches-for-tab"; tabId: number }
   | { type: "vault/search"; query: string }
@@ -82,6 +84,8 @@ export interface RequestResultMap {
   "vault/unlock": BackendStatus;
   "vault/lock": BackendStatus;
   "vault/logout": BackendStatus;
+  "vault/switch-account": BackendStatus;
+  "vault/remove-account": BackendStatus;
   "vault/sync": BackendStatus;
   "vault/matches-for-tab": MatchSummary[];
   "vault/search": CipherSummary[];
@@ -271,8 +275,29 @@ export function createMessageRouter(
 
         case "vault/logout": {
           pendingSaves.clearAll();
-          await backend.logout();
-          const status = await backend.getStatus();
+          const status = await backend.logout();
+          await onStateChange?.();
+          return okResponse(status);
+        }
+
+        case "vault/switch-account": {
+          const req = message as Extract<PrivilegedRequest, { type: "vault/switch-account" }>;
+          const status = await backend.switchAccount(
+            typeof req.accountKey === "string" ? req.accountKey : "",
+          );
+          pendingSaves.clearAll();
+          await onStateChange?.();
+          return okResponse(status);
+        }
+
+        case "vault/remove-account": {
+          const req = message as Extract<PrivilegedRequest, { type: "vault/remove-account" }>;
+          const accountKey = typeof req.accountKey === "string" ? req.accountKey : "";
+          const before = await backend.getStatus();
+          const status = await backend.logout(accountKey);
+          if (!accountKey || before.activeAccountKey === accountKey) {
+            pendingSaves.clearAll();
+          }
           await onStateChange?.();
           return okResponse(status);
         }

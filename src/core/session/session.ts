@@ -55,6 +55,7 @@ export interface AlarmScheduler {
 }
 
 export interface UnlockedSession {
+  accountKey: string;
   accountId: string;
   userKey: SymmetricKey;
   orgKeys: Map<string, SymmetricKey>;
@@ -62,6 +63,7 @@ export interface UnlockedSession {
 }
 
 interface SerializedSession {
+  accountKey: string;
   accountId: string;
   userKey: string;
   orgKeys: Record<string, string>;
@@ -135,6 +137,8 @@ export class SessionStore {
       return null;
     }
     if (
+      typeof raw.accountKey !== "string" ||
+      !raw.accountKey ||
       typeof raw.accountId !== "string" ||
       !raw.accountId ||
       typeof raw.userKey !== "string" ||
@@ -170,6 +174,7 @@ export class SessionStore {
     }
 
     return {
+      accountKey: raw.accountKey,
       accountId: raw.accountId,
       userKey,
       orgKeys,
@@ -186,6 +191,7 @@ export class SessionStore {
     }
 
     const payload: SerializedSession = {
+      accountKey: session.accountKey,
       accountId: session.accountId,
       userKey: encodeKey(session.userKey),
       orgKeys,

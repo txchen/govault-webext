@@ -5,6 +5,7 @@ import { Separator } from "reka-ui";
 import type { BackendStatus } from "../../../src/core/backend/types";
 import BrandEmblem from "../../../src/ui/BrandEmblem.vue";
 import { formatServerHost, sendRequest } from "../../../src/ui/runtime";
+import AccountSwitcher from "./AccountSwitcher.vue";
 
 const props = defineProps<{
   status: BackendStatus;
@@ -13,6 +14,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   unlocked: [status: BackendStatus];
   signedOut: [status: BackendStatus];
+  switchAccount: [accountKey: string];
+  addAccount: [];
 }>();
 
 const masterPassword = ref("");
@@ -66,7 +69,7 @@ async function signOut() {
       <div class="min-w-0 flex-1">
         <h1 class="text-sm font-semibold tracking-tight text-[var(--gv-fg)]">GoVault</h1>
         <p class="truncate text-[11.5px] text-[var(--gv-fg2)]">
-          {{ status.email || "Vault locked" }}
+          Vault locked
         </p>
       </div>
       <span
@@ -77,6 +80,16 @@ async function signOut() {
         {{ serverHost }}
       </span>
     </header>
+
+    <div class="mt-3">
+      <AccountSwitcher
+        :accounts="status.accounts ?? []"
+        :active-account-key="status.activeAccountKey"
+        :fallback-label="status.accountLabel || status.email || 'Vault locked'"
+        @switch="emit('switchAccount', $event)"
+        @add-account="emit('addAccount')"
+      />
+    </div>
 
     <Separator class="my-3 h-px w-full bg-[var(--gv-line)]" />
 

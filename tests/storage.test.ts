@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import { US_CLOUD_ENDPOINTS, type RawSyncPayload } from "../src/core/api";
 import { KdfType } from "../src/core/crypto";
 import {
+  ACCOUNT_REGISTRY_STORAGE_KEY,
   SNAPSHOT_SCHEMA_VERSION,
   SNAPSHOT_STORAGE_KEY,
   SnapshotStore,
+  accountSnapshotStorageKey,
+  makeAccountKey,
   type KeyValueStorage,
   type VaultSnapshotInput,
 } from "../src/core/storage";
@@ -93,8 +96,10 @@ describe("SnapshotStore", () => {
     // Mutate caller's syncPayload to verify stored snapshot is isolated
     syncPayload.ciphers![0]!.unknownCipherExt = "mutated";
 
-    const rawStored = backing.get(SNAPSHOT_STORAGE_KEY) as Record<string, unknown>;
+    const acctKey = makeAccountKey(US_CLOUD_ENDPOINTS.baseUrl, "acct-1");
+    const rawStored = backing.get(accountSnapshotStorageKey(acctKey)) as Record<string, unknown>;
     expect(rawStored).toBeDefined();
+    expect(backing.get(ACCOUNT_REGISTRY_STORAGE_KEY)).toBeDefined();
     expect("masterPassword" in rawStored).toBe(false);
     expect("userKey" in rawStored).toBe(false);
     expect("accessToken" in rawStored).toBe(false);
@@ -136,7 +141,7 @@ describe("SnapshotStore", () => {
       },
     });
 
-    expect(backing.size).toBe(1);
+    expect(backing.size).toBe(2);
     await store.clear();
     expect(backing.size).toBe(0);
     expect(await store.load()).toBeNull();

@@ -22,6 +22,17 @@ export interface BackendCapabilities {
   canManageAuthLocally: boolean;
 }
 
+export const MAX_ACCOUNTS = 5;
+
+export interface AccountSummary {
+  key: string;
+  email: string;
+  serverUrl: string;
+  serverLabel: string;
+  label: string;
+  active: boolean;
+}
+
 export interface BackendStatus {
   mode: BackendMode;
   state: VaultState;
@@ -29,6 +40,8 @@ export interface BackendStatus {
   email?: string;
   serverUrl?: string;
   lastSyncAt?: string;
+  activeAccountKey?: string;
+  accounts?: AccountSummary[];
   unlockMethods: UnlockMethod[];
   capabilities: BackendCapabilities;
 }
@@ -120,6 +133,7 @@ export interface VaultBackend {
 
   lock?(): Promise<void>;
   sync?(): Promise<BackendStatus>;
+  switchAccount?(accountKey: string): Promise<BackendStatus>;
   search?(query: string): Promise<CipherSummary[]>;
   getCipher?(id: string): Promise<CipherDetail>;
   getCipherTotp?(id: string): Promise<TotpCode>;

@@ -133,6 +133,7 @@ async function setupRouterEnv(options?: {
 
   if (options?.unlocked !== false) {
     await sessionStore.save({
+      accountKey: `https://vault.example.com#${TEST_ACCOUNT_ID}`,
       accountId: TEST_ACCOUNT_ID,
       userKey,
       orgKeys: new Map(),
@@ -539,6 +540,7 @@ describe("save/update login background protocol and pending store", () => {
       },
     });
     await sessionStore.save({
+      accountKey: `https://vault.example.com#${TEST_ACCOUNT_ID}`,
       accountId: TEST_ACCOUNT_ID,
       userKey,
       orgKeys: new Map(),

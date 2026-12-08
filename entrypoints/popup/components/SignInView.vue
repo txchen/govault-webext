@@ -4,12 +4,27 @@ import { ArrowLeft, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-vue-next";
 import { Separator } from "reka-ui";
 import type { TwoFactorChallenge, TwoFactorProvider } from "../../../src/core/api/client";
 import type { ServerEndpointInput, ServerPreset } from "../../../src/core/api/endpoints";
-import type { BackendStatus } from "../../../src/core/backend/types";
+import type { AccountSummary, BackendStatus } from "../../../src/core/backend/types";
 import BrandEmblem from "../../../src/ui/BrandEmblem.vue";
 import { sendRequest } from "../../../src/ui/runtime";
+import AccountSwitcher from "./AccountSwitcher.vue";
+
+const props = withDefaults(
+  defineProps<{
+    accounts?: AccountSummary[];
+    activeAccountKey?: string;
+    canCancel?: boolean;
+  }>(),
+  {
+    accounts: () => [],
+    canCancel: false,
+  },
+);
 
 const emit = defineEmits<{
   authenticated: [status: BackendStatus];
+  cancel: [];
+  switchAccount: [accountKey: string];
 }>();
 
 const PROVIDER_AUTHENTICATOR: TwoFactorProvider = 0;
@@ -181,21 +196,44 @@ async function resendNewDeviceCode() {
 
 <template>
   <section class="flex flex-1 flex-col overflow-y-auto p-4">
-    <header class="flex items-center gap-2.5">
-      <BrandEmblem :size="28" />
-      <div class="min-w-0">
-        <h1 class="text-sm font-semibold tracking-tight text-[var(--gv-fg)]">GoVault</h1>
-        <p class="text-[11.5px] text-[var(--gv-fg2)]">
-          {{
-            step === "two_factor"
-              ? "Two-step verification"
-              : step === "new_device"
-                ? "New device verification"
-                : "Sign in to your vault"
-          }}
-        </p>
+    <header class="flex items-center justify-between gap-2.5">
+      <div class="flex min-w-0 items-center gap-2.5">
+        <BrandEmblem :size="28" class="shrink-0" />
+        <div class="min-w-0">
+          <h1 class="text-sm font-semibold tracking-tight text-[var(--gv-fg)]">GoVault</h1>
+          <p class="truncate text-[11.5px] text-[var(--gv-fg2)]">
+            {{
+              step === "two_factor"
+                ? "Two-step verification"
+                : step === "new_device"
+                  ? "New device verification"
+                  : props.canCancel
+                    ? "Add another account"
+                    : "Sign in to your vault"
+            }}
+          </p>
+        </div>
       </div>
+
+      <button
+        v-if="props.canCancel"
+        type="button"
+        class="gv-btn-ghost shrink-0"
+        @click="emit('cancel')"
+      >
+        <ArrowLeft :size="13" />
+        <span>Back</span>
+      </button>
     </header>
+
+    <div v-if="props.accounts.length > 0" class="mt-3">
+      <AccountSwitcher
+        hide-add
+        :accounts="props.accounts"
+        :active-account-key="props.activeAccountKey"
+        @switch="emit('switchAccount', $event)"
+      />
+    </div>
 
     <Separator class="my-3 h-px w-full bg-[var(--gv-line)]" />
 

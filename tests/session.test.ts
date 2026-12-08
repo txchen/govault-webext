@@ -63,6 +63,7 @@ describe("SessionStore", () => {
     const expectedOrgBytes = new Uint8Array(symmetricKeyToBytes(orgKey));
 
     await storeA.save({
+      accountKey: "https://bitwarden.com#user-1",
       accountId: "user-1",
       userKey,
       orgKeys: new Map([["org-1", orgKey]]),
@@ -75,6 +76,7 @@ describe("SessionStore", () => {
     const storeB = new SessionStore(adapter);
     const loaded = await storeB.load();
     expect(loaded).not.toBeNull();
+    expect(loaded!.accountKey).toBe("https://bitwarden.com#user-1");
     expect(loaded!.accountId).toBe("user-1");
     expect(loaded!.accessToken).toBe("tok-123");
     expect(symmetricKeyToBytes(loaded!.userKey)).toEqual(expectedUserBytes);
@@ -95,6 +97,7 @@ describe("SessionStore", () => {
 
     await expect(store.configureAccessLevel()).resolves.toBeUndefined();
     await store.save({
+      accountKey: "https://bitwarden.com#user-ff",
       accountId: "user-ff",
       userKey: generateSymmetricKey(),
       orgKeys: new Map(),

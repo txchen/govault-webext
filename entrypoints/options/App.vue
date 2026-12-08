@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { Keyboard, Loader2, Lock, LogOut, RefreshCw } from "lucide-vue-next";
+import { ArrowRightLeft, Keyboard, Loader2, Lock, LogOut, RefreshCw } from "lucide-vue-next";
 import { Separator, SwitchRoot, SwitchThumb } from "reka-ui";
-import type { BackendStatus } from "../../src/core/backend/types";
+import { MAX_ACCOUNTS, type BackendStatus } from "../../src/core/backend/types";
 import type { AutoLockTimeout, UserSettings } from "../../src/core/session/session";
 import type { UriMatchMode } from "../../src/core/uri/match";
 import BrandEmblem from "../../src/ui/BrandEmblem.vue";
@@ -22,6 +22,8 @@ const settings = ref<UserSettings>({
 const loading = ref(true);
 const syncing = ref(false);
 const saving = ref(false);
+const switchingKey = ref<string | null>(null);
+const removingKey = ref<string | null>(null);
 const message = ref<{ kind: "error" | "info"; text: string } | null>(null);
 
 const autoLockOptions: ReadonlyArray<{ label: string; value: AutoLockTimeout }> = [
@@ -61,6 +63,7 @@ const statusLabel = computed(() => {
 });
 
 const serverHost = computed(() => formatServerHost(status.value?.serverUrl));
+const accounts = computed(() => status.value?.accounts ?? []);
 
 const formattedLastSync = computed(() => {
   const raw = status.value?.lastSyncAt;
@@ -154,6 +157,38 @@ async function lockVault() {
   }
 }
 
+async function switchAccount(accountKey: string) {
+  switchingKey.value = accountKey;
+  message.value = null;
+  try {
+    status.value = await sendRequest({ type: "vault/switch-account", accountKey });
+    message.value = { kind: "info", text: "Switched account. Vault is now locked." };
+  } catch (err) {
+    message.value = {
+      kind: "error",
+      text: err instanceof Error ? err.message : "Could not switch account.",
+    };
+  } finally {
+    switchingKey.value = null;
+  }
+}
+
+async function removeAccount(accountKey: string) {
+  removingKey.value = accountKey;
+  message.value = null;
+  try {
+    status.value = await sendRequest({ type: "vault/remove-account", accountKey });
+    message.value = { kind: "info", text: "Account removed." };
+  } catch (err) {
+    message.value = {
+      kind: "error",
+      text: err instanceof Error ? err.message : "Could not remove account.",
+    };
+  } finally {
+    removingKey.value = null;
+  }
+}
+
 async function signOut() {
   message.value = null;
   try {
@@ -224,10 +259,10 @@ onUnmounted(() => {
           <div class="flex items-center justify-between px-4 py-3">
             <div>
               <h2 class="text-xs font-semibold uppercase tracking-wide text-[var(--gv-fg2)]">
-                Account
+                {{ accounts.length > 0 ? `Accounts (${accounts.length} / ${MAX_ACCOUNTS})` : "Account" }}
               </h2>
               <p class="mt-0.5 text-sm font-medium text-[var(--gv-fg)]">
-                {{ status?.email || "Not signed in" }}
+                {{ status?.accountLabel || status?.email || "Not signed in" }}
               </p>
               <p v-if="serverHost" class="text-xs text-[var(--gv-fg2)]">
                 {{ serverHost }} · Last synced {{ formattedLastSync }}
@@ -246,36 +281,84 @@ onUnmounted(() => {
           </div>
 
           <template v-if="status && status.state !== 'signed_out'">
-            <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
-            <div class="flex flex-wrap items-center gap-2 bg-[var(--gv-panel)] px-4 py-2.5">
-              <button
-                v-if="status.state === 'unlocked'"
-                type="button"
-                class="gv-btn-secondary"
-                :disabled="syncing"
-                @click="syncVault"
-              >
-                <RefreshCw :size="13" :class="{ 'animate-spin': syncing }" />
-                <span>{{ syncing ? "Syncing..." : "Sync now" }}</span>
-              </button>
-              <button
-                v-if="status.state === 'unlocked'"
-                type="button"
-                class="gv-btn-secondary"
-                @click="lockVault"
-              >
-                <Lock :size="13" />
-                <span>Lock vault</span>
-              </button>
-              <button
-                type="button"
-                class="gv-btn-ghost ml-auto text-[var(--gv-danger)]"
-                @click="signOut"
-              >
-                <LogOut :size="13" />
-                <span>Sign out</span>
-              </button>
-            </div>
+            <template v-if="status.state === 'unlocked' || accounts.length === 0">
+              <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+              <div class="flex flex-wrap items-center gap-2 bg-[var(--gv-panel)] px-4 py-2.5">
+                <button
+                  v-if="status.state === 'unlocked'"
+                  type="button"
+                  class="gv-btn-secondary"
+                  :disabled="syncing"
+                  @click="syncVault"
+                >
+                  <RefreshCw :size="13" :class="{ 'animate-spin': syncing }" />
+                  <span>{{ syncing ? "Syncing..." : "Sync now" }}</span>
+                </button>
+                <button
+                  v-if="status.state === 'unlocked'"
+                  type="button"
+                  class="gv-btn-secondary"
+                  @click="lockVault"
+                >
+                  <Lock :size="13" />
+                  <span>Lock vault</span>
+                </button>
+                <button
+                  v-if="accounts.length === 0"
+                  type="button"
+                  class="gv-btn-ghost ml-auto text-[var(--gv-danger)]"
+                  @click="signOut"
+                >
+                  <LogOut :size="13" />
+                  <span>Sign out</span>
+                </button>
+              </div>
+            </template>
+
+            <template v-if="accounts.length > 0">
+              <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+              <ul class="divide-y divide-[var(--gv-line-soft)]">
+                <li
+                  v-for="account in accounts"
+                  :key="account.key"
+                  class="flex items-center justify-between gap-3 px-4 py-2.5"
+                >
+                  <div class="flex min-w-0 items-center gap-2">
+                    <span class="truncate text-[13px] font-medium text-[var(--gv-fg)]" :title="account.label">
+                      {{ account.label }}
+                    </span>
+                    <span
+                      v-if="account.active"
+                      class="shrink-0 rounded-full bg-[var(--gv-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gv-accent)]"
+                    >
+                      Active
+                    </span>
+                  </div>
+
+                  <div class="flex shrink-0 items-center gap-1.5">
+                    <button
+                      v-if="!account.active"
+                      type="button"
+                      class="gv-btn-secondary py-1 text-xs"
+                      :disabled="switchingKey !== null || removingKey !== null"
+                      @click="switchAccount(account.key)"
+                    >
+                      <ArrowRightLeft :size="12" />
+                      <span>{{ switchingKey === account.key ? "Switching..." : "Switch" }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="gv-btn-ghost text-[var(--gv-danger)]"
+                      :disabled="switchingKey !== null || removingKey !== null"
+                      @click="removeAccount(account.key)"
+                    >
+                      <LogOut :size="12" />
+                      <span>{{ account.active ? "Sign out" : "Remove" }}</span>
+                    </button>
+                  </div>
+                </li>
+              </ul>
+            </template>
           </template>
         </section>
 

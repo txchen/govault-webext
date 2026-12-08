@@ -465,4 +465,174 @@ describe("popup UI flows", () => {
     expect(wrapper.text()).toContain("Login saved.");
     wrapper.unmount();
   });
+
+  it("switches accounts from UnlockedView and opens LockedView for the target account", async () => {
+    const accounts = [
+      {
+        key: "https://bitwarden.com#id-a",
+        email: "alice@example.com",
+        serverUrl: "https://bitwarden.com",
+        serverLabel: "bitwarden.com",
+        label: "alice@example.com (bitwarden.com)",
+        active: true,
+      },
+      {
+        key: "https://bitwarden.eu#id-b",
+        email: "bob@example.eu",
+        serverUrl: "https://bitwarden.eu",
+        serverLabel: "bitwarden.eu",
+        label: "bob@example.eu (bitwarden.eu)",
+        active: false,
+      },
+    ];
+
+    const { sendMessage } = installBrowserMock((req) => {
+      switch (req.type) {
+        case "vault/status":
+          return {
+            ok: true,
+            data: makeStatus({
+              state: "unlocked",
+              email: "alice@example.com",
+              serverUrl: "https://bitwarden.com",
+              accountLabel: "alice@example.com (bitwarden.com)",
+              activeAccountKey: "https://bitwarden.com#id-a",
+              accounts,
+            }),
+          };
+        case "vault/matches-for-tab":
+          return { ok: true, data: [] };
+        case "vault/search":
+          return { ok: true, data: [] };
+        case "vault/switch-account":
+          return {
+            ok: true,
+            data: makeStatus({
+              state: "locked",
+              email: "bob@example.eu",
+              serverUrl: "https://bitwarden.eu",
+              accountLabel: "bob@example.eu (bitwarden.eu)",
+              activeAccountKey: "https://bitwarden.eu#id-b",
+              accounts: accounts.map((a) => ({
+                ...a,
+                active: a.key === req.accountKey,
+              })),
+            }),
+          };
+        default:
+          return { ok: false, error: { code: "UNKNOWN", message: "Unexpected request" } };
+      }
+    });
+
+    const wrapper = mount(PopupApp);
+    await flushPromises();
+
+    await wrapper.find('button[aria-label="Switch account"]').trigger("click");
+    await flushPromises();
+
+    const bobItem = wrapper
+      .findAll('button[role="menuitem"]')
+      .find((btn) => btn.text().includes("bob@example.eu (bitwarden.eu)"));
+    expect(bobItem).toBeDefined();
+    await bobItem!.trigger("click");
+    await flushPromises();
+
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: "vault/switch-account",
+      accountKey: "https://bitwarden.eu#id-b",
+    });
+    expect(wrapper.find("#gv-unlock-password").exists()).toBe(true);
+    expect(wrapper.text()).toContain("bob@example.eu (bitwarden.eu)");
+    wrapper.unmount();
+  });
+
+  it("opens Add account with Back button and disables Add account at the 5-account limit", async () => {
+    const oneAccount = [
+      {
+        key: "https://bitwarden.com#id-1",
+        email: "alice@example.com",
+        serverUrl: "https://bitwarden.com",
+        serverLabel: "bitwarden.com",
+        label: "alice@example.com (bitwarden.com)",
+        active: true,
+      },
+    ];
+
+    installBrowserMock((req) => {
+      switch (req.type) {
+        case "vault/status":
+          return {
+            ok: true,
+            data: makeStatus({
+              state: "locked",
+              email: "alice@example.com",
+              serverUrl: "https://bitwarden.com",
+              accountLabel: "alice@example.com (bitwarden.com)",
+              activeAccountKey: "https://bitwarden.com#id-1",
+              accounts: oneAccount,
+            }),
+          };
+        default:
+          return { ok: false, error: { code: "UNKNOWN", message: "Unexpected request" } };
+      }
+    });
+
+    const wrapper = mount(PopupApp);
+    await flushPromises();
+
+    await wrapper.find('button[aria-label="Switch account"]').trigger("click");
+    await flushPromises();
+    const addBtn = wrapper
+      .findAll('button[role="menuitem"]')
+      .find((btn) => btn.text().includes("Add account"));
+    expect(addBtn).toBeDefined();
+    await addBtn!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Add another account");
+    const backBtn = wrapper.findAll("button").find((btn) => btn.text().includes("Back"));
+    expect(backBtn).toBeDefined();
+    await backBtn!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find("#gv-unlock-password").exists()).toBe(true);
+    wrapper.unmount();
+
+    const fiveAccounts = Array.from({ length: 5 }, (_, idx) => ({
+      key: `https://bitwarden.com#id-${idx + 1}`,
+      email: `user${idx + 1}@example.com`,
+      serverUrl: "https://bitwarden.com",
+      serverLabel: "bitwarden.com",
+      label: `user${idx + 1}@example.com (bitwarden.com)`,
+      active: idx === 0,
+    }));
+
+    installBrowserMock((req) => {
+      if (req.type === "vault/status") {
+        return {
+          ok: true,
+          data: makeStatus({
+            state: "locked",
+            email: "user1@example.com",
+            serverUrl: "https://bitwarden.com",
+            accountLabel: "user1@example.com (bitwarden.com)",
+            activeAccountKey: "https://bitwarden.com#id-1",
+            accounts: fiveAccounts,
+          }),
+        };
+      }
+      return { ok: false, error: { code: "UNKNOWN", message: "Unexpected request" } };
+    });
+
+    const limitWrapper = mount(PopupApp);
+    await flushPromises();
+    await limitWrapper.find('button[aria-label="Switch account"]').trigger("click");
+    await flushPromises();
+
+    const limitBtn = limitWrapper
+      .findAll('button[role="menuitem"]')
+      .find((btn) => btn.text().includes("Account limit reached (5/5)"));
+    expect(limitBtn).toBeDefined();
+    expect((limitBtn!.element as HTMLButtonElement).disabled).toBe(true);
+    limitWrapper.unmount();
+  });
 });

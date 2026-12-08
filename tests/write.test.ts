@@ -105,6 +105,7 @@ async function setupUnlockedBackend(options: {
   });
 
   await sessionStore.save({
+    accountKey: `https://vault.example.com#${TEST_ACCOUNT_ID}`,
     accountId: TEST_ACCOUNT_ID,
     userKey,
     orgKeys,
