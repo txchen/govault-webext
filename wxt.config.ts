@@ -5,7 +5,25 @@ export default defineConfig({
   manifestVersion: 3,
   modules: ["@wxt-dev/module-vue"],
   vite: () => ({
-    plugins: [tailwindcss()],
+    plugins: [
+      tailwindcss(),
+      {
+        name: "govault-vue-chunk",
+        outputOptions(output) {
+          if (output.codeSplitting === false || output.inlineDynamicImports) {
+            return;
+          }
+          return {
+            ...output,
+            manualChunks(id) {
+              if (id.includes("/node_modules/vue/") || id.includes("/node_modules/@vue/")) {
+                return "vue";
+              }
+            },
+          };
+        },
+      },
+    ],
   }),
   manifest: ({ browser, mode }) => ({
     name: "GoVault",
