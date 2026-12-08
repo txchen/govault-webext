@@ -1,4 +1,6 @@
 import { ApiError } from "../api/client";
+import type { BackendManager } from "../backend/manager";
+import { NativeBridgeError } from "../backend/native-bridge";
 import {
   BackendError,
   type LoginInput,
@@ -7,6 +9,7 @@ import {
   type VerificationChallengeInput,
 } from "../backend/standalone";
 import type {
+  BackendMode,
   BackendStatus,
   CipherDetail,
   CipherSummary,
@@ -16,6 +19,7 @@ import type {
   MatchSummary,
   TotpCode,
   UpdateLoginInput,
+  VaultBackend,
 } from "../backend/types";
 import { CryptoError } from "../crypto/symmetric";
 import type { UserSettings } from "../session/session";
@@ -42,6 +46,7 @@ export type PrivilegedRequest =
   | { type: "vault/search"; query: string }
   | { type: "vault/get-cipher"; id: string }
   | { type: "vault/get-cipher-totp"; id: string }
+  | { type: "vault/get-secret"; selection: ItemSelection }
   | { type: "vault/get-totp"; selection: ItemSelection }
   | { type: "vault/create-login"; input: CreateLoginInput }
   | { type: "vault/update-login"; input: UpdateLoginInput }
@@ -49,7 +54,10 @@ export type PrivilegedRequest =
   | { type: "vault/fill-tab"; tabId: number; id: string; revision: string; frameId?: number }
   | { type: "settings/get" }
   | { type: "settings/update"; patch: Partial<UserSettings> }
-  | { type: "clipboard/schedule-clear" };
+  | { type: "clipboard/schedule-clear" }
+  | { type: "bridge/pair"; label?: string; code?: string }
+  | { type: "bridge/unpair" }
+  | { type: "bridge/set-mode"; mode: BackendMode };
 
 export type ContentRequest =
   | { type: "content/list-matches" }
@@ -91,6 +99,7 @@ export interface RequestResultMap {
   "vault/search": CipherSummary[];
   "vault/get-cipher": CipherDetail;
   "vault/get-cipher-totp": TotpCode;
+  "vault/get-secret": LoginSecret;
   "vault/get-totp": TotpCode;
   "vault/create-login": CipherDetail;
   "vault/update-login": CipherDetail;
@@ -99,6 +108,9 @@ export interface RequestResultMap {
   "settings/get": UserSettings;
   "settings/update": UserSettings;
   "clipboard/schedule-clear": { scheduled: boolean };
+  "bridge/pair": BackendStatus;
+  "bridge/unpair": BackendStatus;
+  "bridge/set-mode": BackendStatus;
   "content/list-matches": MatchSummary[];
   "content/fill-item": LoginSecret;
   "content/capture-login": { prompt: SavePromptMetadata | null };
@@ -134,7 +146,8 @@ export interface TabsAdapter {
 export interface MessageRouterDeps {
   runtimeId: string;
   extensionUrlPrefix?: string;
-  backend: StandaloneBackend;
+  backend?: StandaloneBackend;
+  backendManager?: BackendManager;
   tabs?: TabsAdapter;
   pendingSaves?: PendingSaveStore;
   onStateChange?: () => void | Promise<void>;
@@ -155,7 +168,12 @@ function okResponse<T>(data: T): MessageResponse<T> {
 }
 
 function serializeError(err: unknown): MessageResponse<never> {
-  if (err instanceof BackendError || err instanceof ApiError || err instanceof CryptoError) {
+  if (
+    err instanceof BackendError ||
+    err instanceof NativeBridgeError ||
+    err instanceof ApiError ||
+    err instanceof CryptoError
+  ) {
     return errorResponse(err.code, err.message);
   }
   if (err instanceof Error) {
@@ -165,7 +183,12 @@ function serializeError(err: unknown): MessageResponse<never> {
 }
 
 function isPrivilegedType(type: string): boolean {
-  return type.startsWith("vault/") || type.startsWith("settings/") || type.startsWith("clipboard/");
+  return (
+    type.startsWith("vault/") ||
+    type.startsWith("settings/") ||
+    type.startsWith("clipboard/") ||
+    type.startsWith("bridge/")
+  );
 }
 
 function isPrivilegedSender(sender: MessageSender, extensionUrlPrefix?: string): boolean {
@@ -200,12 +223,30 @@ export function createMessageRouter(
     runtimeId,
     extensionUrlPrefix,
     backend,
+    backendManager,
     tabs,
     onStateChange,
     onClipboardCopy,
     onScheduleClipboardClear,
   } = deps;
   const pendingSaves = deps.pendingSaves ?? new PendingSaveStore();
+
+  const standaloneFallback = backend ?? backendManager?.standalone;
+  if (!standaloneFallback) {
+    throw new Error("createMessageRouter requires backend or backendManager.");
+  }
+
+  const getActive = async (): Promise<VaultBackend> =>
+    backendManager ? backendManager.getActiveBackend() : standaloneFallback;
+
+  const getStandalone = async (): Promise<StandaloneBackend> =>
+    backendManager ? backendManager.requireStandalone() : standaloneFallback;
+
+  const getSettings = async (): Promise<UserSettings> =>
+    backendManager ? backendManager.getSettings() : standaloneFallback.getSettings();
+
+  const updateSettings = async (patch: Partial<UserSettings>): Promise<UserSettings> =>
+    backendManager ? backendManager.updateSettings(patch) : standaloneFallback.updateSettings(patch);
 
   return async (message: unknown, sender: MessageSender): Promise<MessageResponse> => {
     if (!sender || sender.id !== runtimeId) {
@@ -224,12 +265,15 @@ export function createMessageRouter(
 
     try {
       switch (type) {
-        case "vault/status":
-          return okResponse(await backend.getStatus());
+        case "vault/status": {
+          const active = await getActive();
+          return okResponse(await active.getStatus());
+        }
 
         case "vault/login": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/login" }>;
-          const result = await backend.login(req.input);
+          const standalone = await getStandalone();
+          const result = await standalone.login(req.input);
           if (result.status === "authenticated") {
             await onStateChange?.();
           }
@@ -241,7 +285,8 @@ export function createMessageRouter(
             PrivilegedRequest,
             { type: "vault/send-email-two-factor" }
           >;
-          await backend.sendEmailTwoFactor(req.input);
+          const standalone = await getStandalone();
+          await standalone.sendEmailTwoFactor(req.input);
           return okResponse({ sent: true as const });
         }
 
@@ -250,13 +295,15 @@ export function createMessageRouter(
             PrivilegedRequest,
             { type: "vault/resend-new-device-otp" }
           >;
-          await backend.resendNewDeviceOtp(req.input);
+          const standalone = await getStandalone();
+          await standalone.resendNewDeviceOtp(req.input);
           return okResponse({ sent: true as const });
         }
 
         case "vault/unlock": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/unlock" }>;
-          const status = await backend.requestUnlock(
+          const active = await getActive();
+          const status = await active.requestUnlock(
             req.masterPassword !== undefined
               ? { masterPassword: req.masterPassword }
               : undefined,
@@ -266,23 +313,26 @@ export function createMessageRouter(
         }
 
         case "vault/lock": {
+          const standalone = await getStandalone();
           pendingSaves.clearAll();
-          await backend.lock();
-          const status = await backend.getStatus();
+          await standalone.lock();
+          const status = await standalone.getStatus();
           await onStateChange?.();
           return okResponse(status);
         }
 
         case "vault/logout": {
+          const standalone = await getStandalone();
           pendingSaves.clearAll();
-          const status = await backend.logout();
+          const status = await standalone.logout();
           await onStateChange?.();
           return okResponse(status);
         }
 
         case "vault/switch-account": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/switch-account" }>;
-          const status = await backend.switchAccount(
+          const standalone = await getStandalone();
+          const status = await standalone.switchAccount(
             typeof req.accountKey === "string" ? req.accountKey : "",
           );
           pendingSaves.clearAll();
@@ -292,9 +342,10 @@ export function createMessageRouter(
 
         case "vault/remove-account": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/remove-account" }>;
+          const standalone = await getStandalone();
           const accountKey = typeof req.accountKey === "string" ? req.accountKey : "";
-          const before = await backend.getStatus();
-          const status = await backend.logout(accountKey);
+          const before = await standalone.getStatus();
+          const status = await standalone.logout(accountKey);
           if (!accountKey || before.activeAccountKey === accountKey) {
             pendingSaves.clearAll();
           }
@@ -303,7 +354,8 @@ export function createMessageRouter(
         }
 
         case "vault/sync": {
-          const status = await backend.sync();
+          const standalone = await getStandalone();
+          const status = await standalone.sync();
           await onStateChange?.();
           return okResponse(status);
         }
@@ -317,46 +369,62 @@ export function createMessageRouter(
           if (!tab.url) {
             return okResponse([]);
           }
-          return okResponse(await backend.listMatches(tab.url));
+          const active = await getActive();
+          return okResponse(await active.listMatches(tab.url));
         }
 
         case "vault/search": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/search" }>;
-          return okResponse(await backend.search(typeof req.query === "string" ? req.query : ""));
+          const standalone = await getStandalone();
+          return okResponse(
+            await standalone.search(typeof req.query === "string" ? req.query : ""),
+          );
         }
 
         case "vault/get-cipher": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/get-cipher" }>;
-          return okResponse(await backend.getCipher(req.id));
+          const standalone = await getStandalone();
+          return okResponse(await standalone.getCipher(req.id));
         }
 
         case "vault/get-cipher-totp": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/get-cipher-totp" }>;
-          return okResponse(await backend.getCipherTotp(req.id));
+          const standalone = await getStandalone();
+          return okResponse(await standalone.getCipherTotp(req.id));
+        }
+
+        case "vault/get-secret": {
+          const req = message as Extract<PrivilegedRequest, { type: "vault/get-secret" }>;
+          const active = await getActive();
+          return okResponse(await active.getLoginSecret(req.selection));
         }
 
         case "vault/get-totp": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/get-totp" }>;
-          return okResponse(await backend.getTotp(req.selection));
+          const active = await getActive();
+          return okResponse(await active.getTotp(req.selection));
         }
 
         case "vault/create-login": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/create-login" }>;
-          const created = await backend.createLogin(req.input);
+          const standalone = await getStandalone();
+          const created = await standalone.createLogin(req.input);
           await onStateChange?.();
           return okResponse(created);
         }
 
         case "vault/update-login": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/update-login" }>;
-          const updated = await backend.updateLogin(req.input);
+          const standalone = await getStandalone();
+          const updated = await standalone.updateLogin(req.input);
           await onStateChange?.();
           return okResponse(updated);
         }
 
         case "vault/delete-cipher": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/delete-cipher" }>;
-          await backend.deleteCipher(req.id);
+          const standalone = await getStandalone();
+          await standalone.deleteCipher(req.id);
           await onStateChange?.();
           return okResponse({ deleted: true as const });
         }
@@ -381,7 +449,8 @@ export function createMessageRouter(
             id: req.id,
             revision: req.revision,
           };
-          const secret = await backend.getLoginSecret(selection);
+          const active = await getActive();
+          const secret = await active.getLoginSecret(selection);
           const fillMessage: ApplyFillMessage = {
             type: "content/apply-fill",
             username: secret.username,
@@ -395,12 +464,15 @@ export function createMessageRouter(
 
           let totp: TotpCode | undefined;
           if (filled) {
-            const settings = await backend.getSettings();
+            const settings = await getSettings();
             if (settings.copyTotpOnAutofill) {
               try {
-                totp = await backend.getTotp(selection);
+                totp = await active.getTotp(selection);
               } catch (err) {
-                if (!(err instanceof BackendError) || err.code !== "NO_TOTP") {
+                const isNoTotp =
+                  (err instanceof BackendError && err.code === "NO_TOTP") ||
+                  (err instanceof NativeBridgeError && err.code === "unavailable");
+                if (!isNoTotp) {
                   throw err;
                 }
               }
@@ -415,11 +487,11 @@ export function createMessageRouter(
         }
 
         case "settings/get":
-          return okResponse(await backend.getSettings());
+          return okResponse(await getSettings());
 
         case "settings/update": {
           const req = message as Extract<PrivilegedRequest, { type: "settings/update" }>;
-          const updated = await backend.updateSettings(req.patch);
+          const updated = await updateSettings(req.patch);
           await onStateChange?.();
           return okResponse(updated);
         }
@@ -429,6 +501,41 @@ export function createMessageRouter(
           return okResponse({ scheduled });
         }
 
+        case "bridge/pair": {
+          if (!backendManager) {
+            return errorResponse("UNAVAILABLE", "Native bridge is not configured.");
+          }
+          const req = message as Extract<PrivilegedRequest, { type: "bridge/pair" }>;
+          const status = await backendManager.pairBridge({
+            label: typeof req.label === "string" ? req.label : undefined,
+            code: typeof req.code === "string" ? req.code : undefined,
+          });
+          await onStateChange?.();
+          return okResponse(status);
+        }
+
+        case "bridge/unpair": {
+          if (!backendManager) {
+            return errorResponse("UNAVAILABLE", "Native bridge is not configured.");
+          }
+          const status = await backendManager.unpairBridge();
+          await onStateChange?.();
+          return okResponse(status);
+        }
+
+        case "bridge/set-mode": {
+          if (!backendManager) {
+            return errorResponse("UNAVAILABLE", "Native bridge is not configured.");
+          }
+          const req = message as Extract<PrivilegedRequest, { type: "bridge/set-mode" }>;
+          if (req.mode !== "standalone" && req.mode !== "native-bridge") {
+            return errorResponse("INVALID_INPUT", "Invalid backend mode.");
+          }
+          const status = await backendManager.setMode(req.mode);
+          await onStateChange?.();
+          return okResponse(status);
+        }
+
         case "content/list-matches": {
           if (sender.frameId !== undefined && sender.frameId !== 0) {
             return errorResponse(
@@ -436,7 +543,7 @@ export function createMessageRouter(
               "Only top-level frames can list inline autofill matches.",
             );
           }
-          const settings = await backend.getSettings();
+          const settings = await getSettings();
           if (!settings.inlineAutofillEnabled) {
             return errorResponse("INLINE_DISABLED", "Inline autofill is disabled.");
           }
@@ -444,7 +551,8 @@ export function createMessageRouter(
           if (!url) {
             return errorResponse("INVALID_URL", "Sender URL is unavailable.");
           }
-          return okResponse(await backend.listMatches(url));
+          const active = await getActive();
+          return okResponse(await active.listMatches(url));
         }
 
         case "content/fill-item": {
@@ -464,12 +572,13 @@ export function createMessageRouter(
             return errorResponse("INVALID_INPUT", "Item id is required.");
           }
           const selection: ItemSelection = { url, id, revision };
-          const secret = await backend.getLoginSecret(selection);
+          const active = await getActive();
+          const secret = await active.getLoginSecret(selection);
 
-          const settings = await backend.getSettings();
+          const settings = await getSettings();
           if (settings.copyTotpOnAutofill) {
             try {
-              const totp = await backend.getTotp(selection);
+              const totp = await active.getTotp(selection);
               await onClipboardCopy?.(totp.code);
             } catch {
               // Best-effort TOTP copy; never block login fill.
@@ -501,12 +610,14 @@ export function createMessageRouter(
             return okResponse({ prompt: null });
           }
 
-          const settings = await backend.getSettings();
-          if (!settings.savePromptEnabled || !backend.capabilities.canEditVault) {
+          const settings = await getSettings();
+          const active = await getActive();
+          if (!settings.savePromptEnabled || !active.capabilities.canEditVault) {
             return okResponse({ prompt: null });
           }
 
-          const decision = await backend.evaluateCapturedLogin(senderUrl, username, password);
+          const standalone = await getStandalone();
+          const decision = await standalone.evaluateCapturedLogin(senderUrl, username, password);
           if (decision.action === "none") {
             return okResponse({ prompt: null });
           }
@@ -550,14 +661,15 @@ export function createMessageRouter(
           }
 
           try {
+            const standalone = await getStandalone();
             if (entry.prompt.mode === "update") {
-              await backend.updateLogin({
+              await standalone.updateLogin({
                 id: entry.cipherId!,
                 name: entry.prompt.itemName,
                 password: entry.password,
               });
             } else {
-              await backend.createLogin({
+              await standalone.createLogin({
                 name: entry.prompt.itemName,
                 username: entry.prompt.username || undefined,
                 password: entry.password,

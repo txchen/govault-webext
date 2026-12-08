@@ -34,7 +34,7 @@ import CipherEditorView from "./CipherEditorView.vue";
 import GeneratorView from "./GeneratorView.vue";
 import ItemDetailView from "./ItemDetailView.vue";
 
-defineProps<{
+const props = defineProps<{
   status: BackendStatus;
 }>();
 
@@ -220,12 +220,22 @@ async function copyMatchUsername(match: MatchSummary) {
 
 async function copyMatchPassword(match: MatchSummary) {
   try {
-    const detail = await sendRequest({ type: "vault/get-cipher", id: match.id });
-    if (!detail.password) {
+    let password: string | undefined;
+    if (props.status.capabilities.canViewCipherDetail) {
+      const detail = await sendRequest({ type: "vault/get-cipher", id: match.id });
+      password = detail.password;
+    } else if (activeTab.value) {
+      const secret = await sendRequest({
+        type: "vault/get-secret",
+        selection: { url: activeTab.value.url, id: match.id, revision: match.revision },
+      });
+      password = secret.password;
+    }
+    if (!password) {
       showBanner("error", "Password is not available.");
       return;
     }
-    await copyToClipboard(detail.password, true);
+    await copyToClipboard(password, true);
     showBanner("info", "Password copied.");
   } catch (err) {
     showBanner("error", err instanceof Error ? err.message : "Could not copy password.");
@@ -234,7 +244,18 @@ async function copyMatchPassword(match: MatchSummary) {
 
 async function copyMatchTotp(match: MatchSummary) {
   try {
-    const totp = await sendRequest({ type: "vault/get-cipher-totp", id: match.id });
+    const totp = props.status.capabilities.canViewCipherDetail
+      ? await sendRequest({ type: "vault/get-cipher-totp", id: match.id })
+      : activeTab.value
+        ? await sendRequest({
+            type: "vault/get-totp",
+            selection: { url: activeTab.value.url, id: match.id, revision: match.revision },
+          })
+        : null;
+    if (!totp) {
+      showBanner("error", "Could not copy verification code.");
+      return;
+    }
     await copyToClipboard(totp.code, true);
     showBanner("info", "Verification code copied.");
   } catch (err) {
@@ -243,6 +264,9 @@ async function copyMatchTotp(match: MatchSummary) {
 }
 
 watch(query, (nextQuery) => {
+  if (!props.status.capabilities.canSearchAll) {
+    return;
+  }
   if (searchTimer !== null) {
     clearTimeout(searchTimer);
   }
@@ -252,7 +276,11 @@ watch(query, (nextQuery) => {
 });
 
 onMounted(() => {
-  void Promise.all([loadMatches(), runSearch("")]);
+  if (props.status.capabilities.canSearchAll) {
+    void Promise.all([loadMatches(), runSearch("")]);
+  } else {
+    void loadMatches();
+  }
 });
 
 onUnmounted(() => {
@@ -308,6 +336,7 @@ onUnmounted(() => {
       <div class="flex min-w-0 flex-1 items-center gap-1.5">
         <BrandEmblem :size="22" class="shrink-0" />
         <AccountSwitcher
+          v-if="status.capabilities.canManageAuthLocally"
           compact
           :accounts="status.accounts ?? []"
           :active-account-key="status.activeAccountKey"
@@ -315,6 +344,13 @@ onUnmounted(() => {
           @switch="emit('switchAccount', $event)"
           @add-account="emit('addAccount')"
         />
+        <span
+          v-else
+          class="truncate text-[13px] font-semibold text-[var(--gv-fg)]"
+          :title="status.accountLabel || 'GoVault Desktop'"
+        >
+          {{ status.accountLabel || "GoVault Desktop" }}
+        </span>
       </div>
 
       <div class="flex shrink-0 items-center gap-0.5">
@@ -329,6 +365,7 @@ onUnmounted(() => {
           <Plus :size="15" />
         </button>
         <button
+          v-if="status.capabilities.canEditVault"
           type="button"
           class="gv-btn-ghost px-1.5"
           title="Generator"
@@ -338,6 +375,7 @@ onUnmounted(() => {
           <Dices :size="14" />
         </button>
         <button
+          v-if="status.capabilities.canSync"
           type="button"
           class="gv-btn-ghost px-1.5"
           :disabled="syncing"
@@ -357,6 +395,7 @@ onUnmounted(() => {
           <Settings :size="14" />
         </button>
         <button
+          v-if="status.capabilities.canLockLocally"
           type="button"
           class="gv-btn-ghost px-1.5"
           title="Lock vault"
@@ -368,7 +407,10 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <div class="border-b border-[var(--gv-line)] bg-[var(--gv-panel)] px-3 py-2">
+    <div
+      v-if="status.capabilities.canSearchAll"
+      class="border-b border-[var(--gv-line)] bg-[var(--gv-panel)] px-3 py-2"
+    >
       <div class="relative">
         <Search
           :size="14"
@@ -447,6 +489,7 @@ onUnmounted(() => {
               class="flex items-center gap-2 px-2.5 py-2 transition-colors hover:bg-[var(--gv-fill)]"
             >
               <button
+                v-if="status.capabilities.canViewCipherDetail"
                 type="button"
                 class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                 @click="openDetail(match.id)"
@@ -461,6 +504,17 @@ onUnmounted(() => {
                   </div>
                 </div>
               </button>
+              <div v-else class="flex min-w-0 flex-1 items-center gap-2.5">
+                <ItemEmblem :name="match.name" :type="1" :size="28" />
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-[13px] font-medium text-[var(--gv-fg)]">
+                    {{ match.name }}
+                  </div>
+                  <div class="truncate text-[11.5px] text-[var(--gv-fg2)]">
+                    {{ match.username || "No username" }}
+                  </div>
+                </div>
+              </div>
 
               <div class="flex shrink-0 items-center gap-0.5">
                 <button
@@ -509,7 +563,7 @@ onUnmounted(() => {
         </div>
       </template>
 
-      <div>
+      <div v-if="status.capabilities.canSearchAll">
         <div class="mb-1.5 flex items-center justify-between px-0.5">
           <span class="text-[11px] font-semibold uppercase tracking-wide text-[var(--gv-fg2)]">
             {{ query.trim() ? "Search results" : "All items" }}

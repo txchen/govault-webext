@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from "vue";
 import type { BackendStatus } from "../../src/core/backend/types";
 import { sendRequest, subscribeStatusChanged } from "../../src/ui/runtime";
 import LockedView from "./components/LockedView.vue";
+import NativeBridgeView from "./components/NativeBridgeView.vue";
 import SignInView from "./components/SignInView.vue";
 import UnlockedView from "./components/UnlockedView.vue";
 
@@ -74,8 +75,13 @@ onUnmounted(() => {
   <main
     class="flex h-[520px] w-[360px] flex-col overflow-hidden bg-[var(--gv-canvas)] text-[var(--gv-fg)]"
   >
+    <NativeBridgeView
+      v-if="status.mode === 'native-bridge' && status.state !== 'unlocked'"
+      :status="status"
+      @status-updated="handleStatusChange"
+    />
     <SignInView
-      v-if="status.state === 'signed_out' || addingAccount"
+      v-else-if="status.state === 'signed_out' || addingAccount"
       :accounts="status.accounts ?? []"
       :active-account-key="status.activeAccountKey"
       :can-cancel="addingAccount && status.state !== 'signed_out'"

@@ -24,6 +24,10 @@ interface ExtensionRuntimeLike {
       Array<{ id?: number; url?: string }>
     >;
   };
+  permissions?: {
+    request(permissions: { permissions: string[] }): Promise<boolean>;
+    contains?(permissions: { permissions: string[] }): Promise<boolean>;
+  };
 }
 
 function getExtensionApi(): ExtensionRuntimeLike {
@@ -81,6 +85,18 @@ export async function getActiveTab(): Promise<ActiveTabInfo | null> {
     return null;
   }
   return { id: tab.id, url: tab.url };
+}
+
+export async function requestNativeMessagingPermission(): Promise<boolean> {
+  const permissions = getExtensionApi().permissions;
+  if (!permissions?.request) {
+    return false;
+  }
+  try {
+    return await permissions.request({ permissions: ["nativeMessaging"] });
+  } catch {
+    return false;
+  }
 }
 
 export function openOptionsPage(): void {

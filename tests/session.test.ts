@@ -128,6 +128,7 @@ describe("SettingsStore and auto-lock helpers", () => {
     });
 
     expect(updated).toEqual({
+      backendMode: "standalone",
       autoLockTimeout: 5,
       lockOnIdle: false,
       defaultUriMatch: UriMatchMode.Host,
@@ -139,9 +140,11 @@ describe("SettingsStore and auto-lock helpers", () => {
     expect(await settings.load()).toEqual(updated);
 
     const sanitized = await settings.update({
+      backendMode: "invalid" as unknown as "standalone",
       inlineAutofillEnabled: "invalid" as unknown as boolean,
       savePromptEnabled: "invalid" as unknown as boolean,
     });
+    expect(sanitized.backendMode).toBe("standalone");
     expect(sanitized.inlineAutofillEnabled).toBe(true);
     expect(sanitized.savePromptEnabled).toBe(true);
   });

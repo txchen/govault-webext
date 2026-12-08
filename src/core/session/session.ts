@@ -1,3 +1,4 @@
+import type { BackendMode } from "../backend/types";
 import { base64Decode, base64Encode, zeroBytes } from "../crypto/bytes";
 import {
   symmetricKeyFromBytes,
@@ -24,6 +25,7 @@ export const VALID_AUTO_LOCK_TIMEOUTS: readonly AutoLockTimeout[] = [
 ];
 
 export interface UserSettings {
+  backendMode: BackendMode;
   autoLockTimeout: AutoLockTimeout;
   lockOnIdle: boolean;
   defaultUriMatch: UriMatchMode;
@@ -34,6 +36,7 @@ export interface UserSettings {
 }
 
 export const DEFAULT_USER_SETTINGS: Readonly<UserSettings> = Object.freeze({
+  backendMode: "standalone",
   autoLockTimeout: 15,
   lockOnIdle: true,
   defaultUriMatch: UriMatchMode.BaseDomain,
@@ -206,10 +209,18 @@ export class SessionStore {
   }
 }
 
+function isValidBackendMode(value: unknown): value is BackendMode {
+  return value === "standalone" || value === "native-bridge";
+}
+
 function sanitizeSettings(raw: unknown): UserSettings {
   if (!isRecord(raw)) {
     return { ...DEFAULT_USER_SETTINGS };
   }
+
+  const backendMode = isValidBackendMode(raw.backendMode)
+    ? raw.backendMode
+    : DEFAULT_USER_SETTINGS.backendMode;
 
   const autoLockTimeout = isValidAutoLockTimeout(raw.autoLockTimeout)
     ? raw.autoLockTimeout
@@ -245,6 +256,7 @@ function sanitizeSettings(raw: unknown): UserSettings {
       : DEFAULT_USER_SETTINGS.clipboardClearDelaySeconds;
 
   return {
+    backendMode,
     autoLockTimeout,
     lockOnIdle,
     defaultUriMatch,

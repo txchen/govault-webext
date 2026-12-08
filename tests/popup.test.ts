@@ -635,4 +635,185 @@ describe("popup UI flows", () => {
     expect((limitBtn!.element as HTMLButtonElement).disabled).toBe(true);
     limitWrapper.unmount();
   });
+
+  it("renders Native Bridge locked and unlocked states, hiding Standalone-only controls", async () => {
+    const bridgeCaps = {
+      canSearchAll: false,
+      canViewCipherDetail: false,
+      canEditVault: false,
+      canSync: false,
+      canLockLocally: false,
+      canManageAuthLocally: false,
+    };
+
+    const lockedBridge = makeStatus({
+      mode: "native-bridge",
+      state: "locked",
+      accountLabel: "Work Vault",
+      unlockMethods: ["touch_id"],
+      capabilities: bridgeCaps,
+    });
+
+    const unlockedBridge = makeStatus({
+      mode: "native-bridge",
+      state: "unlocked",
+      accountLabel: "Work Vault",
+      unlockMethods: ["touch_id"],
+      capabilities: bridgeCaps,
+    });
+
+    const match: MatchSummary = {
+      id: "bridge-item-1",
+      revision: "2026-01-02T03:04:05Z",
+      name: "GitHub",
+      username: "alice",
+      hasTotp: true,
+      reprompt: false,
+    };
+
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const { sendMessage } = installBrowserMock((req) => {
+      switch (req.type) {
+        case "vault/status":
+          return { ok: true, data: lockedBridge };
+        case "vault/unlock":
+          return { ok: true, data: unlockedBridge };
+        case "vault/matches-for-tab":
+          return { ok: true, data: [match] };
+        case "vault/get-secret":
+          return { ok: true, data: { username: "alice", password: "bridge-password" } };
+        case "vault/get-totp":
+          return { ok: true, data: { code: "654321", expiresAt: 1767323100 } };
+        case "clipboard/schedule-clear":
+          return { ok: true, data: { scheduled: true } };
+        default:
+          return { ok: false, error: { code: "UNKNOWN", message: `Unexpected: ${req.type}` } };
+      }
+    });
+
+    const wrapper = mount(PopupApp);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Work Vault");
+    const unlockBtn = wrapper
+      .findAll("button")
+      .find((btn) => btn.text().includes("Unlock with GoVault Desktop"));
+    expect(unlockBtn).toBeDefined();
+
+    await unlockBtn!.trigger("click");
+    await flushPromises();
+
+    expect(sendMessage).toHaveBeenCalledWith({ type: "vault/unlock" });
+    expect(wrapper.text()).toContain("This site");
+    expect(wrapper.text()).toContain("GitHub");
+
+    // Standalone-only controls are hidden
+    expect(wrapper.find('button[aria-label="New login"]').exists()).toBe(false);
+    expect(wrapper.find('button[aria-label="Open generator"]').exists()).toBe(false);
+    expect(wrapper.find('button[aria-label="Sync vault"]').exists()).toBe(false);
+    expect(wrapper.find('button[aria-label="Lock vault"]').exists()).toBe(false);
+    expect(wrapper.find('button[aria-label="Switch account"]').exists()).toBe(false);
+    expect(wrapper.find('input[aria-label="Search vault"]').exists()).toBe(false);
+
+    // Copy password and TOTP use selection-based bridge routes
+    await wrapper.find('button[aria-label="Copy password for GitHub"]').trigger("click");
+    await flushPromises();
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: "vault/get-secret",
+      selection: {
+        url: "https://github.com/login",
+        id: "bridge-item-1",
+        revision: "2026-01-02T03:04:05Z",
+      },
+    });
+    expect(writeText).toHaveBeenCalledWith("bridge-password");
+
+    await wrapper.find('button[aria-label="Copy TOTP for GitHub"]').trigger("click");
+    await flushPromises();
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: "vault/get-totp",
+      selection: {
+        url: "https://github.com/login",
+        id: "bridge-item-1",
+        revision: "2026-01-02T03:04:05Z",
+      },
+    });
+    expect(writeText).toHaveBeenCalledWith("654321");
+    wrapper.unmount();
+  });
+
+  it("renders Native Bridge pairing flow with 6-digit comparison code", async () => {
+    const bridgeCaps = {
+      canSearchAll: false,
+      canViewCipherDetail: false,
+      canEditVault: false,
+      canSync: false,
+      canLockLocally: false,
+      canManageAuthLocally: false,
+    };
+
+    let resolvePair!: (value: MessageResponse) => void;
+    const { sendMessage } = installBrowserMock((req) => {
+      switch (req.type) {
+        case "vault/status":
+          return {
+            ok: true,
+            data: makeStatus({
+              mode: "native-bridge",
+              state: "signed_out",
+              unlockMethods: [],
+              capabilities: bridgeCaps,
+            }),
+          };
+        case "bridge/pair":
+          return new Promise<MessageResponse>((resolve) => {
+            resolvePair = resolve;
+          });
+        case "vault/matches-for-tab":
+          return { ok: true, data: [] };
+        default:
+          return { ok: false, error: { code: "UNKNOWN", message: `Unexpected: ${req.type}` } };
+      }
+    });
+
+    const wrapper = mount(PopupApp);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Pair with GoVault Desktop");
+    const pairBtn = wrapper
+      .findAll("button")
+      .find((btn) => btn.text().trim() === "Pair");
+    expect(pairBtn).toBeDefined();
+
+    await pairBtn!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Compare this code in GoVault Desktop");
+    const pairCall = sendMessage.mock.calls.find(
+      (call) => (call[0] as { type?: string })?.type === "bridge/pair",
+    );
+    expect(pairCall).toBeDefined();
+    const sentCode = (pairCall![0] as { code?: string }).code ?? "";
+    expect(sentCode).toMatch(/^[0-9]{6}$/);
+
+    resolvePair({
+      ok: true,
+      data: makeStatus({
+        mode: "native-bridge",
+        state: "unlocked",
+        accountLabel: "Work Vault",
+        unlockMethods: [],
+        capabilities: bridgeCaps,
+      }),
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("This site");
+    wrapper.unmount();
+  });
 });

@@ -1,4 +1,10 @@
 import { DeviceType } from "../src/core/api/client";
+import { BackendManager } from "../src/core/backend/manager";
+import {
+  getNativeHostName,
+  NativeBridgeBackend,
+  NativeBridgeError,
+} from "../src/core/backend/native-bridge";
 import { BackendError, StandaloneBackend } from "../src/core/backend/standalone";
 import type { MatchSummary } from "../src/core/backend/types";
 import {
@@ -86,7 +92,7 @@ export default defineBackground(() => {
 
   void sessionStore.configureAccessLevel();
 
-  const backend = new StandaloneBackend({
+  const standalone = new StandaloneBackend({
     snapshotStore,
     sessionStore,
     settingsStore,
@@ -94,6 +100,19 @@ export default defineBackground(() => {
     deviceType,
     alarms,
     onLock: () => pendingSaves.clearAll(),
+  });
+
+  const nativeBridge = new NativeBridgeBackend({
+    connectNative: (hostName) => browser.runtime.connectNative(hostName),
+    localStorage,
+    hostName: getNativeHostName(import.meta.env.MODE === "development"),
+    defaultLabel: isFirefox ? "Firefox" : "Chrome",
+  });
+
+  const backendManager = new BackendManager({
+    standalone,
+    nativeBridge,
+    settingsStore,
   });
 
   let clipboardChain: Promise<void> = Promise.resolve();
@@ -164,7 +183,7 @@ export default defineBackground(() => {
 
   async function fillMatchInTab(tabId: number, url: string, match: MatchSummary): Promise<void> {
     const selection = { url, id: match.id, revision: match.revision };
-    const secret = await backend.getLoginSecret(selection);
+    const secret = await backendManager.getLoginSecret(selection);
     const fillMessage: ApplyFillMessage = {
       type: "content/apply-fill",
       username: secret.username,
@@ -186,10 +205,13 @@ export default defineBackground(() => {
     const settings = await settingsStore.load();
     if (settings.copyTotpOnAutofill && match.hasTotp) {
       try {
-        const totp = await backend.getTotp(selection);
+        const totp = await backendManager.getTotp(selection);
         await copySecretToClipboard(totp.code);
       } catch (err) {
-        if (!(err instanceof BackendError) || err.code !== "NO_TOTP") {
+        const isNoTotp =
+          (err instanceof BackendError && err.code === "NO_TOTP") ||
+          (err instanceof NativeBridgeError && err.code === "unavailable");
+        if (!isNoTotp) {
           throw err;
         }
       }
@@ -225,11 +247,11 @@ export default defineBackground(() => {
   function refreshActiveTabUi(): Promise<void> {
     menuRefreshChain = menuRefreshChain
       .then(async () => {
-        const status = await backend.getStatus();
+        const status = await backendManager.getStatus();
         const activeTab = await getActiveTab();
         const matches =
           status.state === "unlocked" && activeTab
-            ? await backend.listMatches(activeTab.url)
+            ? await backendManager.listMatches(activeTab.url)
             : [];
 
         if (status.state !== "unlocked") {
@@ -247,10 +269,22 @@ export default defineBackground(() => {
         });
 
         if (status.state !== "unlocked") {
+          let title = "Vault is locked";
+          if (status.mode === "native-bridge") {
+            if (status.state === "disconnected") {
+              title = "GoVault Desktop not connected";
+            } else if (status.state === "signed_out") {
+              title = "Pair with GoVault Desktop";
+            } else if (status.state === "account_changed") {
+              title = "Desktop account changed";
+            }
+          } else if (status.state === "signed_out") {
+            title = "Sign in to GoVault";
+          }
           browser.contextMenus.create({
             id: "govault-locked-info",
             parentId: MENU_ROOT_ID,
-            title: status.state === "signed_out" ? "Sign in to GoVault" : "Vault is locked",
+            title,
             contexts: ["page", "editable"],
             enabled: false,
           });
@@ -308,18 +342,20 @@ export default defineBackground(() => {
           });
         }
 
-        browser.contextMenus.create({
-          id: "govault-sep-lock",
-          parentId: MENU_ROOT_ID,
-          type: "separator",
-          contexts: ["page", "editable"],
-        });
-        browser.contextMenus.create({
-          id: MENU_LOCK_ID,
-          parentId: MENU_ROOT_ID,
-          title: "Lock vault",
-          contexts: ["page", "editable"],
-        });
+        if (status.capabilities.canLockLocally) {
+          browser.contextMenus.create({
+            id: "govault-sep-lock",
+            parentId: MENU_ROOT_ID,
+            type: "separator",
+            contexts: ["page", "editable"],
+          });
+          browser.contextMenus.create({
+            id: MENU_LOCK_ID,
+            parentId: MENU_ROOT_ID,
+            title: "Lock vault",
+            contexts: ["page", "editable"],
+          });
+        }
       })
       .catch(() => {});
 
@@ -327,7 +363,7 @@ export default defineBackground(() => {
   }
 
   async function notifyStateChange(): Promise<void> {
-    const status = await backend.getStatus();
+    const status = await backendManager.getStatus();
     void browser.runtime
       .sendMessage({ type: "vault/status-changed", status })
       .catch(() => {});
@@ -337,7 +373,7 @@ export default defineBackground(() => {
   const handleMessage = createMessageRouter({
     runtimeId: browser.runtime.id,
     extensionUrlPrefix: browser.runtime.getURL(""),
-    backend,
+    backendManager,
     tabs,
     pendingSaves,
     onStateChange: () => notifyStateChange(),
@@ -362,7 +398,7 @@ export default defineBackground(() => {
       return;
     }
     void (async () => {
-      const status = await backend.getStatus();
+      const status = await backendManager.getStatus();
       if (status.state !== "unlocked") {
         return;
       }
@@ -370,7 +406,7 @@ export default defineBackground(() => {
       if (!activeTab) {
         return;
       }
-      const matches = await backend.listMatches(activeTab.url);
+      const matches = await backendManager.listMatches(activeTab.url);
       const top = matches[0];
       if (!top) {
         return;
@@ -387,8 +423,10 @@ export default defineBackground(() => {
 
     void (async () => {
       if (menuId === MENU_LOCK_ID) {
-        await backend.lock();
-        await notifyStateChange();
+        if ((await backendManager.getMode()) === "standalone") {
+          await standalone.lock();
+          await notifyStateChange();
+        }
         return;
       }
 
@@ -398,7 +436,7 @@ export default defineBackground(() => {
         return;
       }
 
-      const matches = await backend.listMatches(tabUrl);
+      const matches = await backendManager.listMatches(tabUrl);
 
       if (menuId.startsWith(MENU_FILL_PREFIX)) {
         const id = menuId.slice(MENU_FILL_PREFIX.length);
@@ -422,7 +460,7 @@ export default defineBackground(() => {
         const id = menuId.slice(MENU_COPY_PASS_PREFIX.length);
         const match = matches.find((item) => item.id === id);
         if (match) {
-          const secret = await backend.getLoginSecret({
+          const secret = await backendManager.getLoginSecret({
             url: tabUrl,
             id: match.id,
             revision: match.revision,
@@ -438,7 +476,7 @@ export default defineBackground(() => {
         const id = menuId.slice(MENU_COPY_TOTP_PREFIX.length);
         const match = matches.find((item) => item.id === id);
         if (match) {
-          const totp = await backend.getTotp({
+          const totp = await backendManager.getTotp({
             url: tabUrl,
             id: match.id,
             revision: match.revision,
@@ -493,7 +531,12 @@ export default defineBackground(() => {
 
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === AUTO_LOCK_ALARM_NAME) {
-      void backend.lock().then(() => notifyStateChange());
+      void (async () => {
+        if ((await backendManager.getMode()) === "standalone") {
+          await standalone.lock();
+          await notifyStateChange();
+        }
+      })();
     } else if (alarm.name === CLIPBOARD_CLEAR_ALARM_NAME) {
       void writeClipboard("").catch(() => {});
     }
@@ -502,8 +545,8 @@ export default defineBackground(() => {
   browser.idle.onStateChanged.addListener((state) => {
     void (async () => {
       const settings = await settingsStore.load();
-      if (shouldLockOnIdleState(state, settings)) {
-        await backend.lock();
+      if (settings.backendMode === "standalone" && shouldLockOnIdleState(state, settings)) {
+        await standalone.lock();
         await notifyStateChange();
       }
     })();
