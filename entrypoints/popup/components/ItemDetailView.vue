@@ -1,0 +1,333 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { ArrowLeft, Check, Copy, Eye, EyeOff, Globe, Loader2, Star, Wand2 } from "lucide-vue-next";
+import { Separator } from "reka-ui";
+import type { CipherDetail, TotpCode } from "../../../src/core/backend/types";
+import ItemEmblem from "../../../src/ui/ItemEmblem.vue";
+import { copyToClipboard, sendRequest } from "../../../src/ui/runtime";
+
+const props = defineProps<{
+  cipherId: string;
+  canFillTab?: boolean;
+}>();
+
+const emit = defineEmits<{
+  back: [];
+  fill: [cipher: CipherDetail];
+}>();
+
+const cipher = ref<CipherDetail | null>(null);
+const loading = ref(true);
+const errorMessage = ref("");
+const revealPassword = ref(false);
+const copiedField = ref<string | null>(null);
+
+const totp = ref<TotpCode | null>(null);
+const totpError = ref("");
+const nowSeconds = ref(Math.floor(Date.now() / 1000));
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+let unmounted = false;
+
+const isLogin = computed(() => cipher.value?.type === 1);
+const isPasswordHidden = computed(() => cipher.value?.passwordHidden === true);
+
+const totpSecondsLeft = computed(() => {
+  if (!totp.value) {
+    return 0;
+  }
+  return Math.max(0, totp.value.expiresAt - nowSeconds.value);
+});
+
+const formattedTotp = computed(() => {
+  const code = totp.value?.code ?? "";
+  if (code.length === 6) {
+    return `${code.slice(0, 3)} ${code.slice(3)}`;
+  }
+  if (code.length === 8) {
+    return `${code.slice(0, 4)} ${code.slice(4)}`;
+  }
+  return code;
+});
+
+async function refreshTotp(id: string) {
+  totpError.value = "";
+  try {
+    const next = await sendRequest({ type: "vault/get-cipher-totp", id });
+    if (unmounted || props.cipherId !== id) {
+      return;
+    }
+    totp.value = next;
+    nowSeconds.value = Math.floor(Date.now() / 1000);
+  } catch (err) {
+    if (unmounted || props.cipherId !== id) {
+      return;
+    }
+    totp.value = null;
+    totpError.value = err instanceof Error ? err.message : "Could not generate TOTP.";
+  }
+}
+
+function startTotpTicker(id: string) {
+  stopTotpTicker();
+  tickTimer = setInterval(() => {
+    const current = Math.floor(Date.now() / 1000);
+    nowSeconds.value = current;
+    if (totp.value && current >= totp.value.expiresAt) {
+      void refreshTotp(id);
+    }
+  }, 1000);
+}
+
+function stopTotpTicker() {
+  if (tickTimer !== null) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+}
+
+async function loadCipher(id: string) {
+  loading.value = true;
+  errorMessage.value = "";
+  revealPassword.value = false;
+  totp.value = null;
+  stopTotpTicker();
+
+  try {
+    const detail = await sendRequest({ type: "vault/get-cipher", id });
+    if (unmounted || props.cipherId !== id) {
+      return;
+    }
+    cipher.value = detail;
+    if (detail.hasTotp) {
+      await refreshTotp(id);
+      if (unmounted || props.cipherId !== id) {
+        return;
+      }
+      startTotpTicker(id);
+    }
+  } catch (err) {
+    if (unmounted || props.cipherId !== id) {
+      return;
+    }
+    errorMessage.value = err instanceof Error ? err.message : "Could not load item.";
+  } finally {
+    if (!unmounted && props.cipherId === id) {
+      loading.value = false;
+    }
+  }
+}
+
+async function copyField(field: string, value: string) {
+  try {
+    await copyToClipboard(value, true);
+    if (unmounted) {
+      return;
+    }
+    copiedField.value = field;
+    if (copyResetTimer !== null) {
+      clearTimeout(copyResetTimer);
+    }
+    copyResetTimer = setTimeout(() => {
+      copiedField.value = null;
+    }, 1500);
+  } catch {
+    if (!unmounted) {
+      errorMessage.value = "Could not copy to clipboard.";
+    }
+  }
+}
+
+watch(
+  () => props.cipherId,
+  (id) => {
+    void loadCipher(id);
+  },
+);
+
+onMounted(() => {
+  void loadCipher(props.cipherId);
+});
+
+onUnmounted(() => {
+  unmounted = true;
+  stopTotpTicker();
+  if (copyResetTimer !== null) {
+    clearTimeout(copyResetTimer);
+  }
+});
+</script>
+
+<template>
+  <section class="flex h-full flex-col">
+    <header
+      class="flex items-center gap-2 border-b border-[var(--gv-line)] bg-[var(--gv-surface)] px-3 py-2.5"
+    >
+      <button
+        type="button"
+        class="gv-btn-ghost -ml-1 px-1.5"
+        aria-label="Back to list"
+        @click="emit('back')"
+      >
+        <ArrowLeft :size="15" />
+      </button>
+      <ItemEmblem v-if="cipher" :name="cipher.name" :type="cipher.type" :size="24" />
+      <h2 class="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--gv-fg)]">
+        {{ cipher?.name || "Item details" }}
+      </h2>
+      <Star
+        v-if="cipher?.favorite"
+        :size="14"
+        class="shrink-0 fill-[var(--gv-star)] text-[var(--gv-star)]"
+        aria-label="Favorite"
+      />
+    </header>
+
+    <div class="flex-1 overflow-y-auto p-3">
+      <div v-if="loading" class="flex items-center justify-center py-10 text-[var(--gv-fg2)]">
+        <Loader2 :size="18" class="animate-spin" />
+      </div>
+
+      <div
+        v-else-if="errorMessage"
+        role="alert"
+        class="rounded-lg bg-[var(--gv-danger-soft)] p-3 text-xs text-[var(--gv-danger)]"
+      >
+        {{ errorMessage }}
+      </div>
+
+      <div v-else-if="cipher" class="flex flex-col gap-2.5">
+        <button
+          v-if="canFillTab && isLogin"
+          type="button"
+          class="gv-btn-primary w-full"
+          @click="emit('fill', cipher)"
+        >
+          <Wand2 :size="14" />
+          <span>Fill on this site</span>
+        </button>
+
+        <div class="overflow-hidden rounded-lg border border-[var(--gv-line)] bg-[var(--gv-surface)]">
+          <div v-if="cipher.username" class="flex items-center justify-between gap-2 px-3 py-2">
+            <div class="min-w-0">
+              <div class="text-[11px] font-medium text-[var(--gv-fg2)]">Username</div>
+              <div class="truncate text-[13px] text-[var(--gv-fg)]">{{ cipher.username }}</div>
+            </div>
+            <button
+              type="button"
+              class="gv-btn-ghost shrink-0"
+              aria-label="Copy username"
+              @click="copyField('username', cipher.username)"
+            >
+              <Check v-if="copiedField === 'username'" :size="14" class="text-[var(--gv-success)]" />
+              <Copy v-else :size="14" />
+            </button>
+          </div>
+
+          <Separator
+            v-if="cipher.username && (cipher.password !== undefined || isPasswordHidden)"
+            class="h-px w-full bg-[var(--gv-line-soft)]"
+          />
+
+          <div
+            v-if="cipher.password !== undefined || isPasswordHidden"
+            class="flex items-center justify-between gap-2 px-3 py-2"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="text-[11px] font-medium text-[var(--gv-fg2)]">Password</div>
+              <div v-if="isPasswordHidden" class="text-xs italic text-[var(--gv-fg3)]">
+                Hidden by policy
+              </div>
+              <div v-else class="gv-mono truncate text-[13px] text-[var(--gv-fg)]">
+                {{ revealPassword ? cipher.password : "••••••••••••" }}
+              </div>
+            </div>
+            <div v-if="!isPasswordHidden && cipher.password" class="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                class="gv-btn-ghost px-1.5"
+                :aria-label="revealPassword ? 'Hide password' : 'Reveal password'"
+                @click="revealPassword = !revealPassword"
+              >
+                <EyeOff v-if="revealPassword" :size="14" />
+                <Eye v-else :size="14" />
+              </button>
+              <button
+                type="button"
+                class="gv-btn-ghost px-1.5"
+                aria-label="Copy password"
+                @click="copyField('password', cipher.password)"
+              >
+                <Check v-if="copiedField === 'password'" :size="14" class="text-[var(--gv-success)]" />
+                <Copy v-else :size="14" />
+              </button>
+            </div>
+          </div>
+
+          <Separator v-if="cipher.hasTotp" class="h-px w-full bg-[var(--gv-line-soft)]" />
+
+          <div v-if="cipher.hasTotp" class="flex items-center justify-between gap-2 px-3 py-2">
+            <div class="min-w-0">
+              <div class="text-[11px] font-medium text-[var(--gv-fg2)]">
+                Verification code (TOTP)
+              </div>
+              <div v-if="totpError" class="text-xs text-[var(--gv-danger)]">{{ totpError }}</div>
+              <div v-else-if="totp" class="flex items-baseline gap-2">
+                <span
+                  data-testid="totp-code"
+                  class="gv-mono text-base font-semibold tracking-wider text-[var(--gv-accent)]"
+                >
+                  {{ formattedTotp }}
+                </span>
+                <span
+                  data-testid="totp-countdown"
+                  class="rounded bg-[var(--gv-inset)] px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
+                  :class="totpSecondsLeft <= 5 ? 'text-[var(--gv-danger)]' : 'text-[var(--gv-fg2)]'"
+                >
+                  {{ totpSecondsLeft }}s
+                </span>
+              </div>
+            </div>
+            <button
+              v-if="totp"
+              type="button"
+              class="gv-btn-ghost shrink-0"
+              aria-label="Copy TOTP code"
+              @click="copyField('totp', totp.code)"
+            >
+              <Check v-if="copiedField === 'totp'" :size="14" class="text-[var(--gv-success)]" />
+              <Copy v-else :size="14" />
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-if="cipher.uris.length > 0"
+          class="overflow-hidden rounded-lg border border-[var(--gv-line)] bg-[var(--gv-surface)] px-3 py-2"
+        >
+          <div class="mb-1 text-[11px] font-medium text-[var(--gv-fg2)]">Websites</div>
+          <ul class="flex flex-col gap-1">
+            <li
+              v-for="(entry, index) in cipher.uris"
+              :key="index"
+              class="flex items-center gap-1.5 text-xs text-[var(--gv-fg)]"
+            >
+              <Globe :size="12" class="shrink-0 text-[var(--gv-fg3)]" />
+              <span class="truncate">{{ entry.uri }}</span>
+            </li>
+          </ul>
+        </div>
+
+        <div
+          v-if="cipher.notes"
+          class="overflow-hidden rounded-lg border border-[var(--gv-line)] bg-[var(--gv-surface)] px-3 py-2"
+        >
+          <div class="mb-1 text-[11px] font-medium text-[var(--gv-fg2)]">Notes</div>
+          <p class="whitespace-pre-wrap break-words text-xs text-[var(--gv-fg)]">
+            {{ cipher.notes }}
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>

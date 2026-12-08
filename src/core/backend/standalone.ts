@@ -693,6 +693,7 @@ export class StandaloneBackend implements VaultBackend {
       ...toCipherSummary(cipher),
       ...(cipher.login?.username ? { username: cipher.login.username } : {}),
       ...(!hidden && cipher.login?.password ? { password: cipher.login.password } : {}),
+      ...(hidden ? { passwordHidden: true } : {}),
       ...(cipher.notes ? { notes: cipher.notes } : {}),
       uris,
     };

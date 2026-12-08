@@ -36,6 +36,7 @@ export default defineConfig({
       "alarms",
       "clipboardWrite",
       "idle",
+      ...(browser !== "firefox" ? ["offscreen"] : []),
     ],
     host_permissions: ["http://*/*", "https://*/*"],
     optional_permissions: ["nativeMessaging"],

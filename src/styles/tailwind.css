@@ -1,1 +1,170 @@
 @import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --gv-canvas: #f5f5f7;
+  --gv-surface: #ffffff;
+  --gv-panel: #fbfbfc;
+  --gv-inset: #f0f0f3;
+  --gv-field: #ffffff;
+  --gv-field-border: rgba(0, 0, 0, 0.14);
+  --gv-line: rgba(0, 0, 0, 0.09);
+  --gv-line-soft: rgba(0, 0, 0, 0.06);
+  --gv-fg: #1d1d1f;
+  --gv-fg2: #6e6e73;
+  --gv-fg3: #9b9ba1;
+  --gv-accent: #175ddc;
+  --gv-accent-hover: #1452c4;
+  --gv-accent-soft: rgba(23, 93, 220, 0.1);
+  --gv-fill: rgba(0, 0, 0, 0.045);
+  --gv-fill-strong: rgba(0, 0, 0, 0.075);
+  --gv-danger: #d93025;
+  --gv-danger-soft: rgba(217, 48, 37, 0.1);
+  --gv-success: #1e9e5a;
+  --gv-success-soft: rgba(30, 158, 90, 0.12);
+  --gv-warn: #b86e00;
+  --gv-warn-soft: rgba(242, 166, 12, 0.14);
+  --gv-star: #f2a60c;
+  --gv-font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gv-canvas: #161618;
+    --gv-surface: #1c1c1e;
+    --gv-panel: #1f1f22;
+    --gv-inset: #2a2a2e;
+    --gv-field: #2a2a2e;
+    --gv-field-border: rgba(255, 255, 255, 0.12);
+    --gv-line: rgba(255, 255, 255, 0.085);
+    --gv-line-soft: rgba(255, 255, 255, 0.06);
+    --gv-fg: #f2f2f4;
+    --gv-fg2: #a1a1a8;
+    --gv-fg3: #6f6f77;
+    --gv-accent: #4c8dff;
+    --gv-accent-hover: #66a0ff;
+    --gv-accent-soft: rgba(76, 141, 255, 0.17);
+    --gv-fill: rgba(255, 255, 255, 0.06);
+    --gv-fill-strong: rgba(255, 255, 255, 0.1);
+    --gv-danger: #ff6b5e;
+    --gv-danger-soft: rgba(255, 107, 94, 0.14);
+    --gv-success: #3ccf82;
+    --gv-success-soft: rgba(60, 207, 130, 0.15);
+    --gv-warn: #ffb547;
+    --gv-warn-soft: rgba(255, 181, 71, 0.14);
+    --gv-star: #ffc23d;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--gv-canvas);
+  color: var(--gv-fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+.gv-mono {
+  font-family: var(--gv-font-mono);
+}
+
+.gv-input {
+  width: 100%;
+  border-radius: 7px;
+  border: 1px solid var(--gv-field-border);
+  background-color: var(--gv-field);
+  color: var(--gv-fg);
+  padding: 6px 10px;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.gv-input::placeholder {
+  color: var(--gv-fg3);
+}
+
+.gv-input:focus {
+  border-color: var(--gv-accent);
+  box-shadow: 0 0 0 2px var(--gv-accent-soft);
+}
+
+.gv-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 7px;
+  background-color: var(--gv-accent);
+  color: #ffffff;
+  font-weight: 500;
+  font-size: 13px;
+  padding: 7px 12px;
+  border: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.gv-btn-primary:hover:not(:disabled) {
+  background-color: var(--gv-accent-hover);
+}
+
+.gv-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gv-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--gv-fg2);
+  border: none;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gv-btn-ghost:hover:not(:disabled) {
+  background-color: var(--gv-fill);
+  color: var(--gv-fg);
+}
+
+.gv-btn-ghost:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.gv-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 7px;
+  background-color: var(--gv-surface);
+  color: var(--gv-fg);
+  border: 1px solid var(--gv-field-border);
+  padding: 6px 11px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.gv-btn-secondary:hover:not(:disabled) {
+  background-color: var(--gv-fill);
+}
+
+.gv-btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

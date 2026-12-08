@@ -79,6 +79,7 @@ export interface CipherUri {
 export interface CipherDetail extends CipherSummary {
   username?: string;
   password?: string;
+  passwordHidden?: boolean;
   notes?: string;
   uris: CipherUri[];
 }

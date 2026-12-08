@@ -34,7 +34,8 @@ export type PrivilegedRequest =
   | { type: "vault/get-totp"; selection: ItemSelection }
   | { type: "vault/fill-tab"; tabId: number; id: string; revision: string; frameId?: number }
   | { type: "settings/get" }
-  | { type: "settings/update"; patch: Partial<UserSettings> };
+  | { type: "settings/update"; patch: Partial<UserSettings> }
+  | { type: "clipboard/schedule-clear" };
 
 export type ContentRequest =
   | { type: "content/list-matches" }
@@ -70,6 +71,7 @@ export interface RequestResultMap {
   "vault/fill-tab": FillTabResult;
   "settings/get": UserSettings;
   "settings/update": UserSettings;
+  "clipboard/schedule-clear": { scheduled: boolean };
   "content/list-matches": MatchSummary[];
   "content/fill-item": LoginSecret;
 }
@@ -104,6 +106,9 @@ export interface MessageRouterDeps {
   extensionUrlPrefix?: string;
   backend: StandaloneBackend;
   tabs?: TabsAdapter;
+  onStateChange?: () => void | Promise<void>;
+  onClipboardCopy?: (text: string) => void | Promise<void>;
+  onScheduleClipboardClear?: () => Promise<boolean>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -129,7 +134,7 @@ function serializeError(err: unknown): MessageResponse<never> {
 }
 
 function isPrivilegedType(type: string): boolean {
-  return type.startsWith("vault/") || type.startsWith("settings/");
+  return type.startsWith("vault/") || type.startsWith("settings/") || type.startsWith("clipboard/");
 }
 
 function isPrivilegedSender(sender: MessageSender, extensionUrlPrefix?: string): boolean {
@@ -160,7 +165,15 @@ function resolveSenderUrl(sender: MessageSender): string {
 export function createMessageRouter(
   deps: MessageRouterDeps,
 ): (message: unknown, sender: MessageSender) => Promise<MessageResponse> {
-  const { runtimeId, extensionUrlPrefix, backend, tabs } = deps;
+  const {
+    runtimeId,
+    extensionUrlPrefix,
+    backend,
+    tabs,
+    onStateChange,
+    onClipboardCopy,
+    onScheduleClipboardClear,
+  } = deps;
 
   return async (message: unknown, sender: MessageSender): Promise<MessageResponse> => {
     if (!sender || sender.id !== runtimeId) {
@@ -184,7 +197,11 @@ export function createMessageRouter(
 
         case "vault/login": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/login" }>;
-          return okResponse(await backend.login(req.input));
+          const result = await backend.login(req.input);
+          if (result.status === "authenticated") {
+            await onStateChange?.();
+          }
+          return okResponse(result);
         }
 
         case "vault/send-email-two-factor": {
@@ -207,25 +224,34 @@ export function createMessageRouter(
 
         case "vault/unlock": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/unlock" }>;
-          return okResponse(
-            await backend.requestUnlock(
-              req.masterPassword !== undefined
-                ? { masterPassword: req.masterPassword }
-                : undefined,
-            ),
+          const status = await backend.requestUnlock(
+            req.masterPassword !== undefined
+              ? { masterPassword: req.masterPassword }
+              : undefined,
           );
+          await onStateChange?.();
+          return okResponse(status);
         }
 
-        case "vault/lock":
+        case "vault/lock": {
           await backend.lock();
-          return okResponse(await backend.getStatus());
+          const status = await backend.getStatus();
+          await onStateChange?.();
+          return okResponse(status);
+        }
 
-        case "vault/logout":
+        case "vault/logout": {
           await backend.logout();
-          return okResponse(await backend.getStatus());
+          const status = await backend.getStatus();
+          await onStateChange?.();
+          return okResponse(status);
+        }
 
-        case "vault/sync":
-          return okResponse(await backend.sync());
+        case "vault/sync": {
+          const status = await backend.sync();
+          await onStateChange?.();
+          return okResponse(status);
+        }
 
         case "vault/matches-for-tab": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/matches-for-tab" }>;
@@ -285,21 +311,31 @@ export function createMessageRouter(
             username: secret.username,
             password: secret.password,
           };
-          await tabs.sendMessage(req.tabId, fillMessage, { frameId: 0 });
+          const fillResponse = await tabs.sendMessage(req.tabId, fillMessage, { frameId: 0 });
+          const filled =
+            isRecord(fillResponse) && typeof fillResponse.filled === "boolean"
+              ? fillResponse.filled
+              : true;
 
-          const settings = await backend.getSettings();
           let totp: TotpCode | undefined;
-          if (settings.copyTotpOnAutofill) {
-            try {
-              totp = await backend.getTotp(selection);
-            } catch (err) {
-              if (!(err instanceof BackendError) || err.code !== "NO_TOTP") {
-                throw err;
+          if (filled) {
+            const settings = await backend.getSettings();
+            if (settings.copyTotpOnAutofill) {
+              try {
+                totp = await backend.getTotp(selection);
+              } catch (err) {
+                if (!(err instanceof BackendError) || err.code !== "NO_TOTP") {
+                  throw err;
+                }
               }
+            }
+
+            if (totp) {
+              await onClipboardCopy?.(totp.code);
             }
           }
 
-          return okResponse<FillTabResult>({ filled: true, ...(totp ? { totp } : {}) });
+          return okResponse<FillTabResult>({ filled, ...(totp ? { totp } : {}) });
         }
 
         case "settings/get":
@@ -307,7 +343,14 @@ export function createMessageRouter(
 
         case "settings/update": {
           const req = message as Extract<PrivilegedRequest, { type: "settings/update" }>;
-          return okResponse(await backend.updateSettings(req.patch));
+          const updated = await backend.updateSettings(req.patch);
+          await onStateChange?.();
+          return okResponse(updated);
+        }
+
+        case "clipboard/schedule-clear": {
+          const scheduled = (await onScheduleClipboardClear?.()) ?? false;
+          return okResponse({ scheduled });
         }
 
         case "content/list-matches": {

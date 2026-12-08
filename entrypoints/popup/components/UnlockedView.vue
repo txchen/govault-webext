@@ -1,0 +1,460 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  KeyRound,
+  Lock,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Star,
+  User,
+  Wand2,
+  X,
+} from "lucide-vue-next";
+import type {
+  BackendStatus,
+  CipherDetail,
+  CipherSummary,
+  MatchSummary,
+} from "../../../src/core/backend/types";
+import BrandEmblem from "../../../src/ui/BrandEmblem.vue";
+import ItemEmblem from "../../../src/ui/ItemEmblem.vue";
+import {
+  copyToClipboard,
+  getActiveTab,
+  openOptionsPage,
+  sendRequest,
+  type ActiveTabInfo,
+} from "../../../src/ui/runtime";
+import ItemDetailView from "./ItemDetailView.vue";
+
+defineProps<{
+  status: BackendStatus;
+}>();
+
+const emit = defineEmits<{
+  statusUpdated: [status: BackendStatus];
+}>();
+
+const activeTab = ref<ActiveTabInfo | null>(null);
+const matches = ref<MatchSummary[]>([]);
+const items = ref<CipherSummary[]>([]);
+const query = ref("");
+const selectedCipherId = ref<string | null>(null);
+
+const loadingMatches = ref(true);
+const syncing = ref(false);
+const banner = ref<{ kind: "error" | "info"; text: string } | null>(null);
+let bannerTimer: ReturnType<typeof setTimeout> | null = null;
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+const activeHost = computed(() => {
+  if (!activeTab.value?.url) {
+    return "";
+  }
+  try {
+    return new URL(activeTab.value.url).hostname;
+  } catch {
+    return "";
+  }
+});
+
+const matchingIds = computed(() => new Set(matches.value.map((item) => item.id)));
+
+function showBanner(kind: "error" | "info", text: string) {
+  banner.value = { kind, text };
+  if (bannerTimer !== null) {
+    clearTimeout(bannerTimer);
+  }
+  if (kind === "info") {
+    bannerTimer = setTimeout(() => {
+      banner.value = null;
+    }, 2000);
+  }
+}
+
+async function loadMatches() {
+  loadingMatches.value = true;
+  try {
+    activeTab.value = await getActiveTab();
+    if (activeTab.value) {
+      matches.value = await sendRequest({
+        type: "vault/matches-for-tab",
+        tabId: activeTab.value.id,
+      });
+    } else {
+      matches.value = [];
+    }
+  } catch {
+    matches.value = [];
+  } finally {
+    loadingMatches.value = false;
+  }
+}
+
+async function runSearch(searchText: string) {
+  try {
+    items.value = await sendRequest({
+      type: "vault/search",
+      query: searchText,
+    });
+  } catch (err) {
+    showBanner("error", err instanceof Error ? err.message : "Search failed.");
+  }
+}
+
+async function syncVault() {
+  syncing.value = true;
+  banner.value = null;
+  try {
+    const next = await sendRequest({ type: "vault/sync" });
+    emit("statusUpdated", next);
+    await Promise.all([loadMatches(), runSearch(query.value)]);
+    showBanner("info", "Vault synced.");
+  } catch (err) {
+    showBanner("error", err instanceof Error ? err.message : "Sync failed.");
+  } finally {
+    syncing.value = false;
+  }
+}
+
+async function lockVault() {
+  try {
+    const next = await sendRequest({ type: "vault/lock" });
+    emit("statusUpdated", next);
+  } catch (err) {
+    showBanner("error", err instanceof Error ? err.message : "Could not lock vault.");
+  }
+}
+
+async function fillMatch(id: string, revision: string) {
+  if (!activeTab.value) {
+    showBanner("error", "No active tab to fill.");
+    return;
+  }
+  try {
+    const result = await sendRequest({
+      type: "vault/fill-tab",
+      tabId: activeTab.value.id,
+      id,
+      revision,
+    });
+    if (!result.filled) {
+      showBanner("error", "No login fields found on this page.");
+      return;
+    }
+    showBanner("info", result.totp ? "Filled login and copied TOTP." : "Filled login.");
+  } catch (err) {
+    showBanner("error", err instanceof Error ? err.message : "Autofill failed on this page.");
+  }
+}
+
+async function fillFromDetail(cipher: CipherDetail) {
+  await fillMatch(cipher.id, cipher.revision);
+}
+
+async function copyMatchUsername(match: MatchSummary) {
+  if (!match.username) {
+    return;
+  }
+  try {
+    await copyToClipboard(match.username, true);
+    showBanner("info", "Username copied.");
+  } catch {
+    showBanner("error", "Could not copy username.");
+  }
+}
+
+async function copyMatchPassword(match: MatchSummary) {
+  try {
+    const detail = await sendRequest({ type: "vault/get-cipher", id: match.id });
+    if (!detail.password) {
+      showBanner("error", "Password is not available.");
+      return;
+    }
+    await copyToClipboard(detail.password, true);
+    showBanner("info", "Password copied.");
+  } catch (err) {
+    showBanner("error", err instanceof Error ? err.message : "Could not copy password.");
+  }
+}
+
+async function copyMatchTotp(match: MatchSummary) {
+  try {
+    const totp = await sendRequest({ type: "vault/get-cipher-totp", id: match.id });
+    await copyToClipboard(totp.code, true);
+    showBanner("info", "Verification code copied.");
+  } catch (err) {
+    showBanner("error", err instanceof Error ? err.message : "Could not copy verification code.");
+  }
+}
+
+watch(query, (nextQuery) => {
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer);
+  }
+  searchTimer = setTimeout(() => {
+    void runSearch(nextQuery);
+  }, 120);
+});
+
+onMounted(() => {
+  void Promise.all([loadMatches(), runSearch("")]);
+});
+
+onUnmounted(() => {
+  if (bannerTimer !== null) {
+    clearTimeout(bannerTimer);
+  }
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer);
+  }
+});
+</script>
+
+<template>
+  <ItemDetailView
+    v-if="selectedCipherId"
+    :cipher-id="selectedCipherId"
+    :can-fill-tab="Boolean(activeTab) && matchingIds.has(selectedCipherId)"
+    @back="selectedCipherId = null"
+    @fill="fillFromDetail"
+  />
+
+  <section v-else class="flex h-full flex-col">
+    <header
+      class="flex items-center justify-between gap-2 border-b border-[var(--gv-line)] bg-[var(--gv-surface)] px-3 py-2.5"
+    >
+      <div class="flex items-center gap-2">
+        <BrandEmblem :size="22" />
+        <h1 class="text-sm font-semibold tracking-tight text-[var(--gv-fg)]">GoVault</h1>
+      </div>
+
+      <div class="flex items-center gap-0.5">
+        <button
+          type="button"
+          class="gv-btn-ghost px-1.5"
+          :disabled="syncing"
+          title="Sync vault"
+          aria-label="Sync vault"
+          @click="syncVault"
+        >
+          <RefreshCw :size="14" :class="{ 'animate-spin': syncing }" />
+        </button>
+        <button
+          type="button"
+          class="gv-btn-ghost px-1.5"
+          title="Settings"
+          aria-label="Open settings"
+          @click="openOptionsPage"
+        >
+          <Settings :size="14" />
+        </button>
+        <button
+          type="button"
+          class="gv-btn-ghost px-1.5"
+          title="Lock vault"
+          aria-label="Lock vault"
+          @click="lockVault"
+        >
+          <Lock :size="14" />
+        </button>
+      </div>
+    </header>
+
+    <div class="border-b border-[var(--gv-line)] bg-[var(--gv-panel)] px-3 py-2">
+      <div class="relative">
+        <Search
+          :size="14"
+          class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[var(--gv-fg3)]"
+        />
+        <input
+          v-model="query"
+          type="search"
+          placeholder="Search vault..."
+          aria-label="Search vault"
+          class="gv-input py-1.5 pr-7 pl-8 text-xs"
+        />
+        <button
+          v-if="query"
+          type="button"
+          class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-[var(--gv-fg3)] hover:text-[var(--gv-fg)]"
+          aria-label="Clear search"
+          @click="query = ''"
+        >
+          <X :size="13" />
+        </button>
+      </div>
+    </div>
+
+    <div
+      v-if="banner"
+      :role="banner.kind === 'error' ? 'alert' : 'status'"
+      class="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+      :class="
+        banner.kind === 'error'
+          ? 'bg-[var(--gv-danger-soft)] text-[var(--gv-danger)]'
+          : 'bg-[var(--gv-success-soft)] text-[var(--gv-success)]'
+      "
+    >
+      <span class="truncate">{{ banner.text }}</span>
+      <button
+        type="button"
+        class="shrink-0 opacity-75 hover:opacity-100"
+        aria-label="Dismiss message"
+        @click="banner = null"
+      >
+        <X :size="12" />
+      </button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto p-3">
+      <template v-if="!query.trim()">
+        <div class="mb-3">
+          <div class="mb-1.5 flex items-center justify-between px-0.5">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-[var(--gv-fg2)]">
+              This site
+            </span>
+            <span
+              v-if="activeHost"
+              class="max-w-[180px] truncate text-[11px] text-[var(--gv-fg3)]"
+              :title="activeHost"
+            >
+              {{ activeHost }}
+            </span>
+          </div>
+
+          <div
+            v-if="!loadingMatches && matches.length === 0"
+            class="rounded-lg border border-[var(--gv-line)] bg-[var(--gv-surface)] px-3 py-2.5 text-xs text-[var(--gv-fg2)]"
+          >
+            No matching logins for this site.
+          </div>
+
+          <ul
+            v-else-if="matches.length > 0"
+            class="overflow-hidden rounded-lg border border-[var(--gv-line)] bg-[var(--gv-surface)] divide-y divide-[var(--gv-line-soft)]"
+          >
+            <li
+              v-for="match in matches"
+              :key="match.id"
+              class="flex items-center gap-2 px-2.5 py-2 transition-colors hover:bg-[var(--gv-fill)]"
+            >
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                @click="selectedCipherId = match.id"
+              >
+                <ItemEmblem :name="match.name" :type="1" :size="28" />
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-[13px] font-medium text-[var(--gv-fg)]">
+                    {{ match.name }}
+                  </div>
+                  <div class="truncate text-[11.5px] text-[var(--gv-fg2)]">
+                    {{ match.username || "No username" }}
+                  </div>
+                </div>
+              </button>
+
+              <div class="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  class="rounded-md bg-[var(--gv-accent-soft)] px-2 py-1 text-[11.5px] font-medium text-[var(--gv-accent)] transition-colors hover:bg-[var(--gv-accent)] hover:text-white"
+                  :aria-label="'Fill ' + match.name"
+                  @click="fillMatch(match.id, match.revision)"
+                >
+                  <span class="inline-flex items-center gap-1">
+                    <Wand2 :size="12" />
+                    <span>Fill</span>
+                  </span>
+                </button>
+                <button
+                  v-if="match.username"
+                  type="button"
+                  class="gv-btn-ghost px-1.5"
+                  title="Copy username"
+                  :aria-label="'Copy username for ' + match.name"
+                  @click="copyMatchUsername(match)"
+                >
+                  <User :size="13" />
+                </button>
+                <button
+                  type="button"
+                  class="gv-btn-ghost px-1.5"
+                  title="Copy password"
+                  :aria-label="'Copy password for ' + match.name"
+                  @click="copyMatchPassword(match)"
+                >
+                  <KeyRound :size="13" />
+                </button>
+                <button
+                  v-if="match.hasTotp"
+                  type="button"
+                  class="gv-btn-ghost px-1.5 text-[var(--gv-accent)]"
+                  title="Copy TOTP code"
+                  :aria-label="'Copy TOTP for ' + match.name"
+                  @click="copyMatchTotp(match)"
+                >
+                  <ShieldCheck :size="13" />
+                </button>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </template>
+
+      <div>
+        <div class="mb-1.5 flex items-center justify-between px-0.5">
+          <span class="text-[11px] font-semibold uppercase tracking-wide text-[var(--gv-fg2)]">
+            {{ query.trim() ? "Search results" : "All items" }}
+          </span>
+          <span class="text-[11px] text-[var(--gv-fg3)]">{{ items.length }}</span>
+        </div>
+
+        <div
+          v-if="items.length === 0"
+          class="rounded-lg border border-[var(--gv-line)] bg-[var(--gv-surface)] px-3 py-3 text-center text-xs text-[var(--gv-fg2)]"
+        >
+          {{ query.trim() ? "No items match your search." : "Your vault is empty." }}
+        </div>
+
+        <ul
+          v-else
+          class="overflow-hidden rounded-lg border border-[var(--gv-line)] bg-[var(--gv-surface)] divide-y divide-[var(--gv-line-soft)]"
+        >
+          <li v-for="item in items" :key="item.id">
+            <button
+              type="button"
+              class="flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors hover:bg-[var(--gv-fill)]"
+              @click="selectedCipherId = item.id"
+            >
+              <ItemEmblem :name="item.name" :type="item.type" :size="26" />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1">
+                  <span class="truncate text-[13px] font-medium text-[var(--gv-fg)]">
+                    {{ item.name }}
+                  </span>
+                  <Star
+                    v-if="item.favorite"
+                    :size="11"
+                    class="shrink-0 fill-[var(--gv-star)] text-[var(--gv-star)]"
+                  />
+                </div>
+                <div v-if="item.subtitle" class="truncate text-[11.5px] text-[var(--gv-fg2)]">
+                  {{ item.subtitle }}
+                </div>
+              </div>
+              <ShieldCheck
+                v-if="item.hasTotp"
+                :size="13"
+                class="shrink-0 text-[var(--gv-accent)]"
+                title="Has TOTP"
+              />
+            </button>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</template>
