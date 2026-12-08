@@ -118,7 +118,7 @@ export function extractHost(raw: string): string {
   return port ? `${hostname}:${port}` : hostname;
 }
 
-function isIpAddress(hostname: string): boolean {
+export function isIpAddress(hostname: string): boolean {
   if (hostname.startsWith("[") && hostname.endsWith("]")) {
     return true;
   }
@@ -142,7 +142,7 @@ export function extractBaseDomain(raw: string): string {
   return getDomain(hostname, { allowPrivateDomains: true }) ?? "";
 }
 
-function isExcludedFromBaseDomain(baseDomain: string, hostname: string): boolean {
+export function isExcludedFromBaseDomain(baseDomain: string, hostname: string): boolean {
   const excluded = DOMAIN_MATCH_EXCLUSIONS[baseDomain];
   return excluded !== undefined && excluded.includes(hostname);
 }

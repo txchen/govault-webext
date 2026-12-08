@@ -3,11 +3,21 @@ import {
   createInlineAutofillController,
   type InlineAutofillTransport,
 } from "../src/autofill/inline-controller";
+import {
+  createSavePromptController,
+  type SavePromptTransport,
+} from "../src/autofill/save-prompt";
+import type { SavePromptMetadata } from "../src/core/messaging/pending-save";
 
 interface ApplyFillPayload {
   type: "content/apply-fill";
   username: string;
   password: string;
+}
+
+interface ShowSavePromptPayload {
+  type: "content/show-save-prompt";
+  prompt: SavePromptMetadata;
 }
 
 function isApplyFillMessage(message: unknown): message is ApplyFillPayload {
@@ -21,6 +31,23 @@ function isApplyFillMessage(message: unknown): message is ApplyFillPayload {
   );
 }
 
+function isShowSavePromptMessage(message: unknown): message is ShowSavePromptPayload {
+  const m = message as Record<string, unknown> | null;
+  if (typeof m !== "object" || m === null || m.type !== "content/show-save-prompt") {
+    return false;
+  }
+  const p = m.prompt as Record<string, unknown> | null;
+  return (
+    typeof p === "object" &&
+    p !== null &&
+    typeof p.promptId === "string" &&
+    (p.mode === "create" || p.mode === "update") &&
+    typeof p.host === "string" &&
+    typeof p.username === "string" &&
+    typeof p.itemName === "string"
+  );
+}
+
 async function send<T>(payload: Record<string, unknown>): Promise<T> {
   const response = await browser.runtime.sendMessage(payload);
   return (
@@ -31,22 +58,36 @@ async function send<T>(payload: Record<string, unknown>): Promise<T> {
   ) as T;
 }
 
-const transport: InlineAutofillTransport = {
+const inlineTransport: InlineAutofillTransport = {
   listMatches: () => send({ type: "content/list-matches" }),
   fillItem: (id, revision) => send({ type: "content/fill-item", id, revision }),
+};
+
+const savePromptTransport: SavePromptTransport = {
+  captureLogin: (username, password) =>
+    send({ type: "content/capture-login", username, password }),
+  confirmSave: (promptId) => send({ type: "content/confirm-pending-save", promptId }),
+  dismissSave: (promptId) => send({ type: "content/dismiss-pending-save", promptId }),
 };
 
 export default defineContentScript({
   matches: ["http://*/*", "https://*/*"],
   main() {
-    const inlineController = createInlineAutofillController(document, window, transport);
+    const inlineController = createInlineAutofillController(document, window, inlineTransport);
+    const savePromptController =
+      window === window.top
+        ? createSavePromptController(document, window, savePromptTransport)
+        : null;
 
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      if (!isApplyFillMessage(message)) {
+      if (isApplyFillMessage(message)) {
+        inlineController.dismiss();
+        sendResponse(applyLoginFill(document, message));
         return;
       }
-      inlineController.dismiss();
-      sendResponse(applyLoginFill(document, message));
+      if (isShowSavePromptMessage(message)) {
+        savePromptController?.showPrompt(message.prompt);
+      }
     });
   },
 });

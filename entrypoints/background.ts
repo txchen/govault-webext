@@ -4,8 +4,10 @@ import type { MatchSummary } from "../src/core/backend/types";
 import {
   createMessageRouter,
   type ApplyFillMessage,
+  type ShowSavePromptMessage,
   type TabsAdapter,
 } from "../src/core/messaging/protocol";
+import { PendingSaveStore } from "../src/core/messaging/pending-save";
 import {
   AUTO_LOCK_ALARM_NAME,
   SessionStore,
@@ -80,6 +82,7 @@ export default defineBackground(() => {
   const snapshotStore = new SnapshotStore(localStorage);
   const sessionStore = new SessionStore(sessionStorage);
   const settingsStore = new SettingsStore(localStorage);
+  const pendingSaves = new PendingSaveStore();
 
   void sessionStore.configureAccessLevel();
 
@@ -90,6 +93,7 @@ export default defineBackground(() => {
     localStorage,
     deviceType,
     alarms,
+    onLock: () => pendingSaves.clearAll(),
   });
 
   let clipboardChain: Promise<void> = Promise.resolve();
@@ -335,6 +339,7 @@ export default defineBackground(() => {
     extensionUrlPrefix: browser.runtime.getURL(""),
     backend,
     tabs,
+    pendingSaves,
     onStateChange: () => notifyStateChange(),
     onClipboardCopy: (text) => copySecretToClipboard(text),
     onScheduleClipboardClear: () => scheduleClipboardClear(),
@@ -448,9 +453,27 @@ export default defineBackground(() => {
     void refreshActiveTabUi();
   });
 
-  browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  browser.tabs.onRemoved.addListener((tabId) => {
+    pendingSaves.deleteTab(tabId);
+  });
+
+  browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (tab.active && (changeInfo.url !== undefined || changeInfo.status === "complete")) {
       void refreshActiveTabUi();
+    }
+    if (
+      changeInfo.status === "complete" &&
+      pendingSaves.has(tabId) &&
+      typeof tab.url === "string"
+    ) {
+      const prompt = pendingSaves.getForTab(tabId, tab.url);
+      if (prompt) {
+        const message: ShowSavePromptMessage = {
+          type: "content/show-save-prompt",
+          prompt,
+        };
+        void browser.tabs.sendMessage(tabId, message, { frameId: 0 }).catch(() => {});
+      }
     }
   });
 

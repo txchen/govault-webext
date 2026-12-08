@@ -14,6 +14,7 @@ const settings = ref<UserSettings>({
   lockOnIdle: true,
   defaultUriMatch: 0,
   inlineAutofillEnabled: true,
+  savePromptEnabled: true,
   copyTotpOnAutofill: false,
   clipboardClearDelaySeconds: 30,
 });
@@ -357,6 +358,29 @@ onUnmounted(() => {
               aria-label="Show inline autofill icon"
               class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors data-[state=checked]:bg-[var(--gv-accent)] data-[state=unchecked]:bg-[var(--gv-fill-strong)]"
               @update:model-value="(val) => updateSetting({ inlineAutofillEnabled: val })"
+            >
+              <SwitchThumb
+                class="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-[18px]"
+              />
+            </SwitchRoot>
+          </div>
+
+          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+
+          <div class="flex items-center justify-between gap-4 px-4 py-3">
+            <div>
+              <div class="text-[13px] font-medium text-[var(--gv-fg)]">
+                Prompt to save or update logins
+              </div>
+              <p class="text-xs text-[var(--gv-fg2)]">
+                Offer to save new or changed passwords after signing in.
+              </p>
+            </div>
+            <SwitchRoot
+              :model-value="settings.savePromptEnabled"
+              aria-label="Prompt to save or update logins"
+              class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors data-[state=checked]:bg-[var(--gv-accent)] data-[state=unchecked]:bg-[var(--gv-fill-strong)]"
+              @update:model-value="(val) => updateSetting({ savePromptEnabled: val })"
             >
               <SwitchThumb
                 class="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-[18px]"

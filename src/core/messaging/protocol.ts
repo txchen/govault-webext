@@ -19,6 +19,13 @@ import type {
 } from "../backend/types";
 import { CryptoError } from "../crypto/symmetric";
 import type { UserSettings } from "../session/session";
+import {
+  isHttpUrl,
+  PendingSaveStore,
+  type SavePromptMetadata,
+} from "./pending-save";
+
+export type { SavePromptMetadata } from "./pending-save";
 
 export type PrivilegedRequest =
   | { type: "vault/status" }
@@ -44,7 +51,10 @@ export type PrivilegedRequest =
 
 export type ContentRequest =
   | { type: "content/list-matches" }
-  | { type: "content/fill-item"; id: string; revision: string };
+  | { type: "content/fill-item"; id: string; revision: string }
+  | { type: "content/capture-login"; username: string; password: string }
+  | { type: "content/confirm-pending-save"; promptId: string }
+  | { type: "content/dismiss-pending-save"; promptId: string };
 
 export type RuntimeRequest = PrivilegedRequest | ContentRequest;
 
@@ -52,6 +62,11 @@ export interface ApplyFillMessage {
   type: "content/apply-fill";
   username: string;
   password: string;
+}
+
+export interface ShowSavePromptMessage {
+  type: "content/show-save-prompt";
+  prompt: SavePromptMetadata;
 }
 
 export interface FillTabResult {
@@ -82,6 +97,9 @@ export interface RequestResultMap {
   "clipboard/schedule-clear": { scheduled: boolean };
   "content/list-matches": MatchSummary[];
   "content/fill-item": LoginSecret;
+  "content/capture-login": { prompt: SavePromptMetadata | null };
+  "content/confirm-pending-save": { saved: true };
+  "content/dismiss-pending-save": { dismissed: boolean };
 }
 
 export interface MessageError {
@@ -104,7 +122,7 @@ export interface TabsAdapter {
   get(tabId: number): Promise<{ id?: number; url?: string }>;
   sendMessage(
     tabId: number,
-    message: ApplyFillMessage,
+    message: ApplyFillMessage | ShowSavePromptMessage,
     options?: { frameId?: number },
   ): Promise<unknown>;
 }
@@ -114,6 +132,7 @@ export interface MessageRouterDeps {
   extensionUrlPrefix?: string;
   backend: StandaloneBackend;
   tabs?: TabsAdapter;
+  pendingSaves?: PendingSaveStore;
   onStateChange?: () => void | Promise<void>;
   onClipboardCopy?: (text: string) => void | Promise<void>;
   onScheduleClipboardClear?: () => Promise<boolean>;
@@ -182,6 +201,7 @@ export function createMessageRouter(
     onClipboardCopy,
     onScheduleClipboardClear,
   } = deps;
+  const pendingSaves = deps.pendingSaves ?? new PendingSaveStore();
 
   return async (message: unknown, sender: MessageSender): Promise<MessageResponse> => {
     if (!sender || sender.id !== runtimeId) {
@@ -242,6 +262,7 @@ export function createMessageRouter(
         }
 
         case "vault/lock": {
+          pendingSaves.clearAll();
           await backend.lock();
           const status = await backend.getStatus();
           await onStateChange?.();
@@ -249,6 +270,7 @@ export function createMessageRouter(
         }
 
         case "vault/logout": {
+          pendingSaves.clearAll();
           await backend.logout();
           const status = await backend.getStatus();
           await onStateChange?.();
@@ -430,6 +452,131 @@ export function createMessageRouter(
           }
 
           return okResponse(secret);
+        }
+
+        case "content/capture-login": {
+          if (sender.frameId !== 0) {
+            return errorResponse(
+              "FORBIDDEN",
+              "Only top-level frames can capture login submissions.",
+            );
+          }
+          const tabId = sender.tab?.id;
+          if (typeof tabId !== "number") {
+            return errorResponse("FORBIDDEN", "Sender tab is unavailable.");
+          }
+          const senderUrl = typeof sender.url === "string" ? sender.url : "";
+          if (!isHttpUrl(senderUrl)) {
+            return errorResponse("INVALID_URL", "Sender URL must use http or https.");
+          }
+
+          const username = typeof message.username === "string" ? message.username : "";
+          const password = typeof message.password === "string" ? message.password : "";
+          if (password.length === 0) {
+            return okResponse({ prompt: null });
+          }
+
+          const settings = await backend.getSettings();
+          if (!settings.savePromptEnabled || !backend.capabilities.canEditVault) {
+            return okResponse({ prompt: null });
+          }
+
+          const decision = await backend.evaluateCapturedLogin(senderUrl, username, password);
+          if (decision.action === "none") {
+            return okResponse({ prompt: null });
+          }
+
+          const prompt = pendingSaves.set(tabId, {
+            mode: decision.action,
+            url: senderUrl,
+            host: decision.host,
+            username: decision.username,
+            itemName: decision.itemName,
+            password: decision.password,
+            ...(decision.action === "update" ? { cipherId: decision.cipherId } : {}),
+          });
+
+          return okResponse({ prompt });
+        }
+
+        case "content/confirm-pending-save": {
+          if (sender.frameId !== 0) {
+            return errorResponse(
+              "FORBIDDEN",
+              "Only top-level frames can confirm a pending save.",
+            );
+          }
+          const tabId = sender.tab?.id;
+          if (typeof tabId !== "number") {
+            return errorResponse("FORBIDDEN", "Sender tab is unavailable.");
+          }
+          const senderUrl = typeof sender.url === "string" ? sender.url : "";
+          if (!isHttpUrl(senderUrl)) {
+            return errorResponse("INVALID_URL", "Sender URL must use http or https.");
+          }
+          const promptId = typeof message.promptId === "string" ? message.promptId : "";
+          if (!promptId) {
+            return errorResponse("INVALID_INPUT", "Prompt id is required.");
+          }
+
+          const entry = pendingSaves.beginConfirm(tabId, promptId, senderUrl);
+          if (!entry) {
+            return errorResponse("NOT_FOUND", "No matching pending save prompt.");
+          }
+
+          try {
+            if (entry.prompt.mode === "update") {
+              await backend.updateLogin({
+                id: entry.cipherId!,
+                name: entry.prompt.itemName,
+                password: entry.password,
+              });
+            } else {
+              await backend.createLogin({
+                name: entry.prompt.itemName,
+                username: entry.prompt.username || undefined,
+                password: entry.password,
+                uris: [{ uri: entry.uri }],
+              });
+            }
+            pendingSaves.completeConfirm(tabId, promptId);
+          } catch (err) {
+            if (
+              (err instanceof BackendError &&
+                (err.code === "LOCKED" || err.code === "SIGNED_OUT")) ||
+              (err instanceof ApiError && err.code === "AUTH_EXPIRED")
+            ) {
+              pendingSaves.clearAll();
+            } else {
+              pendingSaves.releaseConfirm(tabId, promptId);
+            }
+            throw err;
+          }
+
+          await onStateChange?.();
+          return okResponse({ saved: true as const });
+        }
+
+        case "content/dismiss-pending-save": {
+          if (sender.frameId !== 0) {
+            return errorResponse(
+              "FORBIDDEN",
+              "Only top-level frames can dismiss a pending save.",
+            );
+          }
+          const tabId = sender.tab?.id;
+          if (typeof tabId !== "number") {
+            return errorResponse("FORBIDDEN", "Sender tab is unavailable.");
+          }
+          const senderUrl = typeof sender.url === "string" ? sender.url : "";
+          if (!isHttpUrl(senderUrl)) {
+            return errorResponse("INVALID_URL", "Sender URL must use http or https.");
+          }
+          const promptId = typeof message.promptId === "string" ? message.promptId : "";
+          if (!promptId) {
+            return okResponse({ dismissed: false });
+          }
+          return okResponse({ dismissed: pendingSaves.dismiss(tabId, promptId, senderUrl) });
         }
 
         default:

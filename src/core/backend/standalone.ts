@@ -42,6 +42,7 @@ import { SnapshotStore, type KeyValueStorage, type VaultSnapshot } from "../stor
 import { generateTotpFromRaw } from "../totp/totp";
 import {
   buildEquivalentDomainMap,
+  extractHostname,
   filterMatchingCiphers,
   isFillableLoginCipher,
   matchesCipher,
@@ -95,6 +96,7 @@ export interface StandaloneBackendOptions {
   fetch?: FetchLike;
   now?: () => number;
   generateDeviceId?: () => string;
+  onLock?: () => void;
 }
 
 export interface LoginInput {
@@ -115,6 +117,25 @@ export type StandaloneLoginResult =
   | { status: "authenticated"; backendStatus: BackendStatus }
   | { status: "two_factor_required"; challenge: TwoFactorChallenge; message?: string }
   | { status: "new_device_required"; message: string };
+
+export type LoginSaveDecision =
+  | { action: "none" }
+  | {
+      action: "create";
+      host: string;
+      itemName: string;
+      uri: string;
+      username: string;
+      password: string;
+    }
+  | {
+      action: "update";
+      cipherId: string;
+      host: string;
+      itemName: string;
+      username: string;
+      password: string;
+    };
 
 interface UnlockedCache {
   session: UnlockedSession;
@@ -356,6 +377,7 @@ export class StandaloneBackend implements VaultBackend {
   private readonly fetchFn?: FetchLike;
   private readonly now: () => number;
   private readonly generateDeviceId: () => string;
+  private readonly onLock?: () => void;
 
   private cache: UnlockedCache | null = null;
   private deviceIdentifier: string | null = null;
@@ -371,6 +393,7 @@ export class StandaloneBackend implements VaultBackend {
     this.fetchFn = options.fetch;
     this.now = options.now ?? (() => Date.now());
     this.generateDeviceId = options.generateDeviceId ?? (() => crypto.randomUUID());
+    this.onLock = options.onLock;
   }
 
   async getStatus(): Promise<BackendStatus> {
@@ -672,6 +695,7 @@ export class StandaloneBackend implements VaultBackend {
   }
 
   async lock(): Promise<void> {
+    this.onLock?.();
     this.clearMemoryCache();
     await this.sessionStore.clear();
     if (this.alarms) {
@@ -702,6 +726,88 @@ export class StandaloneBackend implements VaultBackend {
     const matchOptions = await this.getMatchOptions(unlocked);
     const matched = filterMatchingCiphers(unlocked.ciphers, url, matchOptions);
     return sortCiphers(matched).map(toMatchSummary);
+  }
+
+  async evaluateCapturedLogin(
+    url: string,
+    username: string,
+    password: string,
+  ): Promise<LoginSaveDecision> {
+    if (!this.capabilities.canEditVault || password.length === 0) {
+      return { action: "none" };
+    }
+
+    let unlocked: UnlockedCache;
+    try {
+      unlocked = await this.ensureUnlocked();
+    } catch (err) {
+      if (err instanceof BackendError && (err.code === "SIGNED_OUT" || err.code === "LOCKED")) {
+        return { action: "none" };
+      }
+      throw err;
+    }
+
+    const hostname = extractHostname(url);
+    if (!hostname) {
+      return { action: "none" };
+    }
+    const defaultName = hostname.replace(/^www\./i, "") || hostname;
+
+    const matchOptions = await this.getMatchOptions(unlocked);
+    const matched = sortCiphers(filterMatchingCiphers(unlocked.ciphers, url, matchOptions));
+    const eligible = matched.filter((cipher) => {
+      if (isPasswordHidden(cipher, unlocked.collectionsById)) {
+        return false;
+      }
+      const raw = this.findRawCipher(unlocked.snapshot, cipher.id);
+      return !(raw && isUnsupportedV2Cipher(raw));
+    });
+
+    const trimmedUsername = username.trim();
+    const lowerUsername = trimmedUsername.toLowerCase();
+
+    if (lowerUsername === "") {
+      for (const cipher of eligible) {
+        if ((cipher.login?.password ?? "") === password) {
+          return { action: "none" };
+        }
+      }
+    }
+
+    let updateTarget: CipherRecord | null = null;
+    for (const cipher of eligible) {
+      const existingUsername = (cipher.login?.username ?? "").trim().toLowerCase();
+      if (existingUsername !== lowerUsername) {
+        continue;
+      }
+      const existingPassword = cipher.login?.password ?? "";
+      if (existingPassword === password) {
+        return { action: "none" };
+      }
+      if (!updateTarget) {
+        updateTarget = cipher;
+      }
+    }
+
+    if (updateTarget) {
+      return {
+        action: "update",
+        cipherId: updateTarget.id,
+        host: defaultName,
+        itemName: updateTarget.name?.trim() || defaultName,
+        username: updateTarget.login?.username?.trim() ?? trimmedUsername,
+        password,
+      };
+    }
+
+    return {
+      action: "create",
+      host: defaultName,
+      itemName: defaultName,
+      uri: url,
+      username: trimmedUsername,
+      password,
+    };
   }
 
   async getLoginSecret(selection: ItemSelection): Promise<LoginSecret> {
