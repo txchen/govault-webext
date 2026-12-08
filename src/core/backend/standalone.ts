@@ -1,0 +1,862 @@
+import {
+  ApiClient,
+  ApiError,
+  type DeviceType,
+  type FetchLike,
+  type RawSyncPayload,
+  type SyncCollection,
+  type TokenResponse,
+  type TwoFactorChallenge,
+  type TwoFactorLogin,
+} from "../api/client";
+import { resolveEndpoints, type ServerEndpointInput } from "../api/endpoints";
+import { zeroBytes } from "../crypto/bytes";
+import { CipherType, decryptCiphers, type CipherRecord } from "../crypto/cipher";
+import { deriveMasterKey, deriveMasterPasswordHash, normalizeEmail } from "../crypto/kdf";
+import { unwrapOrganizationKeys } from "../crypto/rsa";
+import { decryptUserKey, zeroSymmetricKey, type SymmetricKey } from "../crypto/symmetric";
+import {
+  clearAutoLock,
+  scheduleAutoLock,
+  SessionStore,
+  SettingsStore,
+  zeroUnlockedSession,
+  type AlarmScheduler,
+  type UnlockedSession,
+  type UserSettings,
+} from "../session/session";
+import { SnapshotStore, type KeyValueStorage, type VaultSnapshot } from "../storage/snapshot";
+import { generateTotpFromRaw } from "../totp/totp";
+import {
+  buildEquivalentDomainMap,
+  filterMatchingCiphers,
+  isFillableLoginCipher,
+  matchesCipher,
+  resolveDefaultUriMatchMode,
+  type UriMatchOptions,
+} from "../uri/match";
+import type {
+  BackendCapabilities,
+  BackendStatus,
+  CipherDetail,
+  CipherSummary,
+  ItemSelection,
+  LoginSecret,
+  MatchSummary,
+  TotpCode,
+  VaultBackend,
+} from "./types";
+
+export type BackendErrorCode =
+  | "SIGNED_OUT"
+  | "LOCKED"
+  | "NOT_FOUND"
+  | "ORIGIN_MISMATCH"
+  | "REVISION_MISMATCH"
+  | "PASSWORD_HIDDEN"
+  | "NO_TOTP"
+  | "INVALID_INPUT";
+
+export class BackendError extends Error {
+  readonly code: BackendErrorCode;
+
+  constructor(code: BackendErrorCode, message: string) {
+    super(message);
+    this.name = "BackendError";
+    this.code = code;
+  }
+}
+
+export interface StandaloneBackendOptions {
+  snapshotStore: SnapshotStore;
+  sessionStore: SessionStore;
+  settingsStore: SettingsStore;
+  localStorage?: KeyValueStorage;
+  deviceType: DeviceType;
+  deviceName?: string;
+  alarms?: AlarmScheduler;
+  fetch?: FetchLike;
+  now?: () => number;
+  generateDeviceId?: () => string;
+}
+
+export interface LoginInput {
+  server: ServerEndpointInput | string;
+  email: string;
+  masterPassword: string;
+  twoFactor?: TwoFactorLogin;
+  newDeviceOtp?: string;
+}
+
+export interface VerificationChallengeInput {
+  server: ServerEndpointInput | string;
+  email: string;
+  masterPassword: string;
+}
+
+export type StandaloneLoginResult =
+  | { status: "authenticated"; backendStatus: BackendStatus }
+  | { status: "two_factor_required"; challenge: TwoFactorChallenge; message?: string }
+  | { status: "new_device_required"; message: string };
+
+interface UnlockedCache {
+  session: UnlockedSession;
+  snapshot: VaultSnapshot;
+  ciphers: CipherRecord[];
+  ciphersById: Map<string, CipherRecord>;
+  collectionsById: Map<string, SyncCollection>;
+  equivalentDomains: Map<string, Set<string>>;
+}
+
+export const DEVICE_ID_STORAGE_KEY = "govault.deviceIdentifier.v1";
+
+const STANDALONE_CAPABILITIES: Readonly<BackendCapabilities> = Object.freeze({
+  canSearchAll: true,
+  canViewCipherDetail: true,
+  canEditVault: false,
+  canSync: true,
+  canLockLocally: true,
+  canManageAuthLocally: true,
+});
+
+function extractProtectedKey(token: TokenResponse): string {
+  const candidates = [
+    token.Key,
+    token.UserDecryptionOptions?.MasterPasswordUnlock?.MasterKeyEncryptedUserKey,
+    token.UserDecryptionOptions?.MasterPasswordUnlock?.MasterKeyWrappedUserKey,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.length > 0) {
+      return candidate;
+    }
+  }
+  throw new BackendError("INVALID_INPUT", "Server token response did not include a protected user key.");
+}
+
+async function unwrapProfileOrgKeys(
+  syncPayload: RawSyncPayload | null,
+  userKey: SymmetricKey,
+): Promise<Map<string, SymmetricKey>> {
+  const privateKey = syncPayload?.profile?.privateKey;
+  const organizations = syncPayload?.profile?.organizations;
+  if (!privateKey || !Array.isArray(organizations) || organizations.length === 0) {
+    return new Map();
+  }
+  const withKeys = organizations.filter(
+    (org) => typeof org.key === "string" && org.key.length > 0,
+  );
+  if (withKeys.length === 0) {
+    return new Map();
+  }
+  return unwrapOrganizationKeys(privateKey, withKeys, userKey);
+}
+
+function isActiveCipher(cipher: CipherRecord): boolean {
+  return cipher.deletedDate == null && cipher.archivedDate == null;
+}
+
+function isPasswordHidden(
+  cipher: CipherRecord,
+  collectionsById: ReadonlyMap<string, SyncCollection>,
+): boolean {
+  if (cipher.viewPassword === false) {
+    return true;
+  }
+  const collectionIds = cipher.collectionIds;
+  if (!Array.isArray(collectionIds) || collectionIds.length === 0) {
+    return false;
+  }
+  let matched = 0;
+  for (const id of collectionIds) {
+    if (typeof id !== "string") {
+      continue;
+    }
+    const collection = collectionsById.get(id);
+    if (!collection) {
+      continue;
+    }
+    matched++;
+    if (collection.hidePasswords !== true) {
+      return false;
+    }
+  }
+  return matched > 0;
+}
+
+function cipherSubtitle(cipher: CipherRecord): string {
+  switch (cipher.type) {
+    case CipherType.Login:
+      return cipher.login?.username ?? "";
+    case CipherType.Card:
+      return cipher.card?.brand ?? cipher.card?.cardholderName ?? "";
+    case CipherType.Identity:
+      return cipher.identity?.email ?? cipher.identity?.username ?? "";
+    default:
+      return "";
+  }
+}
+
+function compareText(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { sensitivity: "base" });
+}
+
+function sortCiphers(ciphers: CipherRecord[]): CipherRecord[] {
+  return [...ciphers].sort((a, b) => {
+    const favDiff = Number(Boolean(b.favorite)) - Number(Boolean(a.favorite));
+    if (favDiff !== 0) {
+      return favDiff;
+    }
+    const nameDiff = compareText(a.name ?? "", b.name ?? "");
+    if (nameDiff !== 0) {
+      return nameDiff;
+    }
+    return compareText(a.login?.username ?? "", b.login?.username ?? "");
+  });
+}
+
+function cipherMatchesQuery(cipher: CipherRecord, queryLower: string): boolean {
+  const fields: (string | null | undefined)[] = [
+    cipher.name,
+    cipher.notes,
+    cipher.login?.username,
+    cipher.card?.brand,
+    cipher.card?.cardholderName,
+    cipher.identity?.email,
+    cipher.identity?.username,
+    cipher.identity?.firstName,
+    cipher.identity?.lastName,
+  ];
+  for (const field of fields) {
+    if (typeof field === "string" && field.toLowerCase().includes(queryLower)) {
+      return true;
+    }
+  }
+  if (Array.isArray(cipher.login?.uris)) {
+    for (const entry of cipher.login.uris) {
+      if (typeof entry.uri === "string" && entry.uri.toLowerCase().includes(queryLower)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function toCipherSummary(cipher: CipherRecord): CipherSummary {
+  return {
+    id: cipher.id,
+    revision: cipher.revisionDate ?? "",
+    type: cipher.type,
+    name: cipher.name ?? "",
+    subtitle: cipherSubtitle(cipher),
+    ...(cipher.folderId ? { folderId: cipher.folderId } : {}),
+    ...(cipher.organizationId ? { organizationId: cipher.organizationId } : {}),
+    favorite: Boolean(cipher.favorite),
+    hasTotp: Boolean(cipher.login?.totp),
+    reprompt: (cipher.reprompt ?? 0) !== 0,
+  };
+}
+
+function toMatchSummary(cipher: CipherRecord): MatchSummary {
+  return {
+    id: cipher.id,
+    revision: cipher.revisionDate ?? "",
+    name: cipher.name ?? "",
+    username: cipher.login?.username ?? "",
+    hasTotp: Boolean(cipher.login?.totp),
+    reprompt: (cipher.reprompt ?? 0) !== 0,
+  };
+}
+
+export class StandaloneBackend implements VaultBackend {
+  readonly mode = "standalone" as const;
+  readonly capabilities: BackendCapabilities = { ...STANDALONE_CAPABILITIES };
+
+  private readonly snapshotStore: SnapshotStore;
+  private readonly sessionStore: SessionStore;
+  private readonly settingsStore: SettingsStore;
+  private readonly localStorage?: KeyValueStorage;
+  private readonly deviceType: DeviceType;
+  private readonly deviceName: string;
+  private readonly alarms?: AlarmScheduler;
+  private readonly fetchFn?: FetchLike;
+  private readonly now: () => number;
+  private readonly generateDeviceId: () => string;
+
+  private cache: UnlockedCache | null = null;
+  private deviceIdentifier: string | null = null;
+
+  constructor(options: StandaloneBackendOptions) {
+    this.snapshotStore = options.snapshotStore;
+    this.sessionStore = options.sessionStore;
+    this.settingsStore = options.settingsStore;
+    this.localStorage = options.localStorage;
+    this.deviceType = options.deviceType;
+    this.deviceName = options.deviceName ?? "GoVault WebExtension";
+    this.alarms = options.alarms;
+    this.fetchFn = options.fetch;
+    this.now = options.now ?? (() => Date.now());
+    this.generateDeviceId = options.generateDeviceId ?? (() => crypto.randomUUID());
+  }
+
+  async getStatus(): Promise<BackendStatus> {
+    const snapshot = await this.snapshotStore.load();
+    if (!snapshot) {
+      return {
+        mode: this.mode,
+        state: "signed_out",
+        unlockMethods: [],
+        capabilities: { ...STANDALONE_CAPABILITIES },
+      };
+    }
+
+    let unlocked = false;
+    if (this.cache && this.cache.snapshot.accountId === snapshot.accountId) {
+      unlocked = true;
+    } else {
+      const session = await this.sessionStore.load();
+      if (session) {
+        unlocked = session.accountId === snapshot.accountId;
+        zeroUnlockedSession(session);
+      }
+    }
+
+    return {
+      mode: this.mode,
+      state: unlocked ? "unlocked" : "locked",
+      accountLabel: snapshot.email,
+      email: snapshot.email,
+      serverUrl: snapshot.endpoints.baseUrl,
+      ...(snapshot.lastSyncAt ? { lastSyncAt: snapshot.lastSyncAt } : {}),
+      unlockMethods: ["master_password"],
+      capabilities: { ...STANDALONE_CAPABILITIES },
+    };
+  }
+
+  async login(input: LoginInput): Promise<StandaloneLoginResult> {
+    const endpoints = resolveEndpoints(input.server);
+    const email = normalizeEmail(input.email);
+    if (!email || !input.masterPassword) {
+      throw new BackendError("INVALID_INPUT", "Email and master password are required.");
+    }
+
+    const deviceIdentifier = await this.getOrCreateDeviceIdentifier();
+
+    const api = this.createApiClient(endpoints, deviceIdentifier);
+    const kdf = await api.prelogin(email);
+    const masterKey = await deriveMasterKey(input.masterPassword, email, kdf);
+
+    let userKey: SymmetricKey | null = null;
+    try {
+      const masterPasswordHash = await deriveMasterPasswordHash(masterKey, input.masterPassword);
+      const loginResult = await api.loginWithPassword({
+        email,
+        masterPasswordHash,
+        twoFactor: input.twoFactor,
+        newDeviceOtp: input.newDeviceOtp,
+      });
+
+      if (loginResult.status === "two_factor_required") {
+        return {
+          status: "two_factor_required",
+          challenge: loginResult.challenge,
+          message: loginResult.message,
+        };
+      }
+
+      if (loginResult.status === "new_device_required") {
+        return {
+          status: "new_device_required",
+          message: loginResult.message,
+        };
+      }
+
+      const token = loginResult.token;
+      const protectedKey = extractProtectedKey(token);
+      userKey = await decryptUserKey(protectedKey, masterKey);
+
+      const syncPayload = await api.sync(token.access_token);
+      const orgKeys = await unwrapProfileOrgKeys(syncPayload, userKey);
+      const nowIso = new Date(this.now()).toISOString();
+
+      const snapshot = await this.snapshotStore.save({
+        endpoints,
+        email,
+        accountId: syncPayload.profile.id,
+        deviceIdentifier,
+        kdf,
+        protectedKey: syncPayload.profile.key ?? protectedKey,
+        refreshToken: token.refresh_token ?? null,
+        lastSyncAt: nowIso,
+        syncPayload,
+      });
+
+      const session: UnlockedSession = {
+        accountId: snapshot.accountId,
+        userKey,
+        orgKeys,
+        accessToken: token.access_token,
+      };
+      userKey = null;
+
+      await this.sessionStore.save(session);
+      await this.setCache(session, snapshot);
+      await this.applyAutoLockAlarm();
+
+      return {
+        status: "authenticated",
+        backendStatus: await this.getStatus(),
+      };
+    } catch (err) {
+      if (userKey) {
+        zeroSymmetricKey(userKey);
+      }
+      throw err;
+    } finally {
+      zeroBytes(masterKey);
+    }
+  }
+
+  async sendEmailTwoFactor(input: VerificationChallengeInput): Promise<void> {
+    const endpoints = resolveEndpoints(input.server);
+    const email = normalizeEmail(input.email);
+    const deviceIdentifier = await this.getOrCreateDeviceIdentifier();
+    const api = this.createApiClient(endpoints, deviceIdentifier);
+    const kdf = await api.prelogin(email);
+    const masterKey = await deriveMasterKey(input.masterPassword, email, kdf);
+    try {
+      const hash = await deriveMasterPasswordHash(masterKey, input.masterPassword);
+      await api.sendEmailTwoFactor(email, hash);
+    } finally {
+      zeroBytes(masterKey);
+    }
+  }
+
+  async resendNewDeviceOtp(input: VerificationChallengeInput): Promise<void> {
+    const endpoints = resolveEndpoints(input.server);
+    const email = normalizeEmail(input.email);
+    const deviceIdentifier = await this.getOrCreateDeviceIdentifier();
+    const api = this.createApiClient(endpoints, deviceIdentifier);
+    const kdf = await api.prelogin(email);
+    const masterKey = await deriveMasterKey(input.masterPassword, email, kdf);
+    try {
+      const hash = await deriveMasterPasswordHash(masterKey, input.masterPassword);
+      await api.resendNewDeviceOtp(email, hash);
+    } finally {
+      zeroBytes(masterKey);
+    }
+  }
+
+  async requestUnlock(input?: { masterPassword?: string }): Promise<BackendStatus> {
+    const snapshot = await this.snapshotStore.load();
+    if (!snapshot) {
+      throw new BackendError("SIGNED_OUT", "No account is signed in.");
+    }
+
+    if (this.cache && this.cache.snapshot.accountId === snapshot.accountId) {
+      return this.getStatus();
+    }
+
+    const existingSession = await this.sessionStore.load();
+    if (existingSession) {
+      if (existingSession.accountId === snapshot.accountId) {
+        await this.setCache(existingSession, snapshot);
+        return this.getStatus();
+      }
+      zeroUnlockedSession(existingSession);
+      await this.sessionStore.clear();
+    }
+
+    const masterPassword = input?.masterPassword;
+    if (!masterPassword) {
+      throw new BackendError("INVALID_INPUT", "Master password is required to unlock.");
+    }
+
+    const masterKey = await deriveMasterKey(masterPassword, snapshot.email, snapshot.kdf);
+    let userKey: SymmetricKey | null = null;
+    try {
+      userKey = await decryptUserKey(snapshot.protectedKey, masterKey);
+      const orgKeys = await unwrapProfileOrgKeys(snapshot.syncPayload, userKey);
+
+      let accessToken = "";
+      let activeSnapshot = snapshot;
+
+      if (snapshot.refreshToken) {
+        const api = this.createApiClient(snapshot.endpoints, snapshot.deviceIdentifier);
+        try {
+          const refreshed = await api.refreshToken(snapshot.refreshToken);
+          accessToken = refreshed.access_token;
+          if (refreshed.refresh_token && refreshed.refresh_token !== snapshot.refreshToken) {
+            activeSnapshot = await this.snapshotStore.save({
+              ...snapshot,
+              refreshToken: refreshed.refresh_token,
+            });
+          }
+        } catch (err) {
+          if (!(err instanceof ApiError) || !snapshot.syncPayload) {
+            throw err;
+          }
+          // Offline or expired refresh token: unlock local cached snapshot with empty access token.
+          accessToken = "";
+        }
+      }
+
+      const session: UnlockedSession = {
+        accountId: activeSnapshot.accountId,
+        userKey,
+        orgKeys,
+        accessToken,
+      };
+      userKey = null;
+
+      await this.sessionStore.save(session);
+      await this.setCache(session, activeSnapshot);
+      await this.applyAutoLockAlarm();
+
+      return this.getStatus();
+    } catch (err) {
+      if (userKey) {
+        zeroSymmetricKey(userKey);
+      }
+      throw err;
+    } finally {
+      zeroBytes(masterKey);
+    }
+  }
+
+  async sync(): Promise<BackendStatus> {
+    const unlocked = await this.ensureUnlocked();
+    const api = this.createApiClient(
+      unlocked.snapshot.endpoints,
+      unlocked.snapshot.deviceIdentifier,
+    );
+
+    let latestSnapshot = unlocked.snapshot;
+    let latestAccessToken = unlocked.session.accessToken;
+
+    let syncPayload: RawSyncPayload;
+    try {
+      const result = await api.executeAuthenticated(
+        {
+          accessToken: latestAccessToken,
+          refreshToken: latestSnapshot.refreshToken,
+        },
+        (token) => api.sync(token),
+        async (refreshed) => {
+          if (this.cache !== unlocked) {
+            throw new BackendError("LOCKED", "Vault was locked during sync.");
+          }
+          latestAccessToken = refreshed.access_token;
+          unlocked.session.accessToken = refreshed.access_token;
+          await this.sessionStore.save(unlocked.session);
+          if (refreshed.refresh_token && refreshed.refresh_token !== latestSnapshot.refreshToken) {
+            latestSnapshot = await this.snapshotStore.save({
+              ...latestSnapshot,
+              refreshToken: refreshed.refresh_token,
+            });
+            unlocked.snapshot = latestSnapshot;
+          }
+        },
+      );
+      syncPayload = result.data;
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "AUTH_EXPIRED") {
+        await this.lock();
+      }
+      throw err;
+    }
+
+    if (this.cache !== unlocked) {
+      throw new BackendError("LOCKED", "Vault was locked during sync.");
+    }
+
+    const newOrgKeys = await unwrapProfileOrgKeys(syncPayload, unlocked.session.userKey);
+    if (this.cache !== unlocked) {
+      for (const key of newOrgKeys.values()) {
+        zeroSymmetricKey(key);
+      }
+      throw new BackendError("LOCKED", "Vault was locked during sync.");
+    }
+
+    for (const oldKey of unlocked.session.orgKeys.values()) {
+      zeroSymmetricKey(oldKey);
+    }
+    unlocked.session.orgKeys = newOrgKeys;
+    unlocked.session.accessToken = latestAccessToken;
+
+    const updatedSnapshot = await this.snapshotStore.save({
+      ...latestSnapshot,
+      protectedKey: syncPayload.profile.key ?? latestSnapshot.protectedKey,
+      lastSyncAt: new Date(this.now()).toISOString(),
+      syncPayload,
+    });
+
+    await this.sessionStore.save(unlocked.session);
+    await this.rebuildCipherCache(unlocked.session, updatedSnapshot);
+
+    return this.getStatus();
+  }
+
+  async lock(): Promise<void> {
+    this.clearMemoryCache();
+    await this.sessionStore.clear();
+    if (this.alarms) {
+      await clearAutoLock(this.alarms);
+    }
+  }
+
+  async logout(): Promise<void> {
+    await this.lock();
+    await this.snapshotStore.clear();
+  }
+
+  async getSettings(): Promise<UserSettings> {
+    return this.settingsStore.load();
+  }
+
+  async updateSettings(patch: Partial<UserSettings>): Promise<UserSettings> {
+    const updated = await this.settingsStore.update(patch);
+    const status = await this.getStatus();
+    if (status.state === "unlocked" && this.alarms) {
+      await scheduleAutoLock(this.alarms, updated.autoLockTimeout);
+    }
+    return updated;
+  }
+
+  async listMatches(url: string): Promise<MatchSummary[]> {
+    const unlocked = await this.ensureUnlocked();
+    const matchOptions = await this.getMatchOptions(unlocked);
+    const matched = filterMatchingCiphers(unlocked.ciphers, url, matchOptions);
+    return sortCiphers(matched).map(toMatchSummary);
+  }
+
+  async getLoginSecret(selection: ItemSelection): Promise<LoginSecret> {
+    const unlocked = await this.ensureUnlocked();
+    const cipher = await this.resolveAuthorizedLoginCipher(unlocked, selection);
+
+    if (isPasswordHidden(cipher, unlocked.collectionsById)) {
+      throw new BackendError(
+        "PASSWORD_HIDDEN",
+        "Password is hidden by collection permissions.",
+      );
+    }
+
+    return {
+      username: cipher.login?.username ?? "",
+      password: cipher.login?.password ?? "",
+    };
+  }
+
+  async getTotp(selection: ItemSelection): Promise<TotpCode> {
+    const unlocked = await this.ensureUnlocked();
+    const cipher = await this.resolveAuthorizedLoginCipher(unlocked, selection);
+    const totpSecret = cipher.login?.totp;
+    if (!totpSecret) {
+      throw new BackendError("NO_TOTP", "Item does not have a TOTP secret.");
+    }
+    const generated = await generateTotpFromRaw(totpSecret, this.now());
+    return {
+      code: generated.code,
+      expiresAt: generated.expiresAt,
+    };
+  }
+
+  async search(query: string): Promise<CipherSummary[]> {
+    const unlocked = await this.ensureUnlocked();
+    const active = unlocked.ciphers.filter(isActiveCipher);
+    const trimmed = query.trim().toLowerCase();
+    const filtered = trimmed
+      ? active.filter((cipher) => cipherMatchesQuery(cipher, trimmed))
+      : active;
+    return sortCiphers(filtered).map(toCipherSummary);
+  }
+
+  async getCipher(id: string): Promise<CipherDetail> {
+    const unlocked = await this.ensureUnlocked();
+    const cipher = unlocked.ciphersById.get(id);
+    if (!cipher || !isActiveCipher(cipher)) {
+      throw new BackendError("NOT_FOUND", "Item not found.");
+    }
+
+    const hidden = isPasswordHidden(cipher, unlocked.collectionsById);
+    const uris = Array.isArray(cipher.login?.uris)
+      ? cipher.login.uris
+          .filter((entry): entry is { uri: string; match?: number | null } =>
+            typeof entry.uri === "string" && entry.uri.length > 0,
+          )
+          .map((entry) => ({
+            uri: entry.uri,
+            ...(entry.match !== undefined ? { match: entry.match } : {}),
+          }))
+      : [];
+
+    return {
+      ...toCipherSummary(cipher),
+      ...(cipher.login?.username ? { username: cipher.login.username } : {}),
+      ...(!hidden && cipher.login?.password ? { password: cipher.login.password } : {}),
+      ...(cipher.notes ? { notes: cipher.notes } : {}),
+      uris,
+    };
+  }
+
+  async getCipherTotp(id: string): Promise<TotpCode> {
+    const unlocked = await this.ensureUnlocked();
+    const cipher = unlocked.ciphersById.get(id);
+    if (!cipher || !isActiveCipher(cipher)) {
+      throw new BackendError("NOT_FOUND", "Item not found.");
+    }
+    const totpSecret = cipher.login?.totp;
+    if (!totpSecret) {
+      throw new BackendError("NO_TOTP", "Item does not have a TOTP secret.");
+    }
+    const generated = await generateTotpFromRaw(totpSecret, this.now());
+    return {
+      code: generated.code,
+      expiresAt: generated.expiresAt,
+    };
+  }
+
+  private async getOrCreateDeviceIdentifier(): Promise<string> {
+    if (this.deviceIdentifier) {
+      return this.deviceIdentifier;
+    }
+
+    if (this.localStorage) {
+      const stored = await this.localStorage.get(DEVICE_ID_STORAGE_KEY);
+      const existing = stored[DEVICE_ID_STORAGE_KEY];
+      if (typeof existing === "string" && existing.trim().length > 0) {
+        this.deviceIdentifier = existing;
+        return existing;
+      }
+    }
+
+    const existingSnapshot = await this.snapshotStore.load();
+    const id = existingSnapshot?.deviceIdentifier || this.generateDeviceId();
+    this.deviceIdentifier = id;
+
+    if (this.localStorage) {
+      await this.localStorage.set({ [DEVICE_ID_STORAGE_KEY]: id });
+    }
+
+    return id;
+  }
+
+  private createApiClient(
+    endpoints: VaultSnapshot["endpoints"],
+    deviceIdentifier: string,
+  ): ApiClient {
+    return new ApiClient({
+      endpoints,
+      deviceIdentifier,
+      deviceName: this.deviceName,
+      deviceType: this.deviceType,
+      fetch: this.fetchFn,
+    });
+  }
+
+  private async ensureUnlocked(): Promise<UnlockedCache> {
+    if (this.cache) {
+      return this.cache;
+    }
+
+    const snapshot = await this.snapshotStore.load();
+    if (!snapshot) {
+      throw new BackendError("SIGNED_OUT", "No account is signed in.");
+    }
+
+    const session = await this.sessionStore.load();
+    if (!session) {
+      throw new BackendError("LOCKED", "Vault is locked.");
+    }
+    if (session.accountId !== snapshot.accountId) {
+      zeroUnlockedSession(session);
+      await this.sessionStore.clear();
+      throw new BackendError("LOCKED", "Vault is locked.");
+    }
+
+    await this.setCache(session, snapshot);
+    return this.cache!;
+  }
+
+  private async setCache(session: UnlockedSession, snapshot: VaultSnapshot): Promise<void> {
+    this.clearMemoryCache();
+    await this.rebuildCipherCache(session, snapshot);
+  }
+
+  private async rebuildCipherCache(
+    session: UnlockedSession,
+    snapshot: VaultSnapshot,
+  ): Promise<void> {
+    const rawCiphers = snapshot.syncPayload?.ciphers ?? [];
+    const { ciphers } = await decryptCiphers(rawCiphers, session.userKey, session.orgKeys);
+    const ciphersById = new Map<string, CipherRecord>();
+    for (const cipher of ciphers) {
+      ciphersById.set(cipher.id, cipher);
+    }
+
+    const collectionsById = new Map<string, SyncCollection>();
+    if (Array.isArray(snapshot.syncPayload?.collections)) {
+      for (const collection of snapshot.syncPayload.collections) {
+        if (collection && typeof collection.id === "string") {
+          collectionsById.set(collection.id, collection);
+        }
+      }
+    }
+
+    const equivalentDomains = buildEquivalentDomainMap(snapshot.syncPayload?.domains);
+
+    this.cache = {
+      session,
+      snapshot,
+      ciphers,
+      ciphersById,
+      collectionsById,
+      equivalentDomains,
+    };
+  }
+
+  private clearMemoryCache(): void {
+    if (this.cache) {
+      zeroUnlockedSession(this.cache.session);
+      this.cache = null;
+    }
+  }
+
+  private async applyAutoLockAlarm(): Promise<void> {
+    if (!this.alarms) {
+      return;
+    }
+    const settings = await this.settingsStore.load();
+    await scheduleAutoLock(this.alarms, settings.autoLockTimeout);
+  }
+
+  private async getMatchOptions(unlocked: UnlockedCache): Promise<UriMatchOptions> {
+    const settings = await this.settingsStore.load();
+    const defaultMatchMode = resolveDefaultUriMatchMode({
+      policies: unlocked.snapshot.syncPayload?.policies,
+      organizations: unlocked.snapshot.syncPayload?.profile.organizations,
+      userDefault: settings.defaultUriMatch,
+    });
+    return {
+      defaultMatchMode,
+      equivalentDomains: unlocked.equivalentDomains,
+    };
+  }
+
+  private async resolveAuthorizedLoginCipher(
+    unlocked: UnlockedCache,
+    selection: ItemSelection,
+  ): Promise<CipherRecord> {
+    const cipher = unlocked.ciphersById.get(selection.id);
+    if (!cipher || !isFillableLoginCipher(cipher)) {
+      throw new BackendError("NOT_FOUND", "Login item not found.");
+    }
+    if ((cipher.revisionDate ?? "") !== selection.revision) {
+      throw new BackendError("REVISION_MISMATCH", "Item revision has changed.");
+    }
+    const matchOptions = await this.getMatchOptions(unlocked);
+    if (!matchesCipher(cipher, selection.url, matchOptions)) {
+      throw new BackendError("ORIGIN_MISMATCH", "Item does not match the target URL.");
+    }
+    return cipher;
+  }
+}

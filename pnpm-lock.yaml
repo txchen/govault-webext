@@ -17,6 +17,9 @@ importers:
       reka-ui:
         specifier: ^2.12.0
         version: 2.12.0(vue@3.5.47(typescript@5.9.3))
+      tldts-experimental:
+        specifier: ^7.6.6
+        version: 7.6.6
       vue:
         specifier: ^3.5.47
         version: 3.5.47(typescript@5.9.3)
@@ -1061,6 +1064,12 @@ packages:
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
+
+  tldts-core@7.6.6:
+    resolution: {integrity: sha512-WcgEuYSUY9eVtmGxUBFaKiTsjagUcZnyJJQMcP8db+s4jVItviIr6xScEoXHYrncORvePkWp+1r2jINTAJ/v4g==}
+
+  tldts-experimental@7.6.6:
+    resolution: {integrity: sha512-jdV/t9ZcpBHjhindrxQl8/y80rofQuhgwdWhheezQe9JfJJpVMPM7S8edjhKLwQxkLI5whAxh45rbro7WSHkpA==}
 
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
@@ -2204,6 +2213,12 @@ snapshots:
     dependencies:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
+
+  tldts-core@7.6.6: {}
+
+  tldts-experimental@7.6.6:
+    dependencies:
+      tldts-core: 7.6.6
 
   tslib@2.9.1: {}
 

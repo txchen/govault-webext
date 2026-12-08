@@ -1,0 +1,18 @@
+export {
+  POLICY_TYPE_URI_MATCH_DEFAULTS,
+  UriMatchMode,
+  buildEquivalentDomainMap,
+  extractBaseDomain,
+  extractHost,
+  extractHostname,
+  filterMatchingCiphers,
+  isFillableLoginCipher,
+  isFillableUrl,
+  isValidUriMatchMode,
+  matchesCipher,
+  matchesUri,
+  parseUri,
+  resolveDefaultUriMatchMode,
+  type DefaultUriMatchInput,
+  type UriMatchOptions,
+} from "./match";
