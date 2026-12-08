@@ -1,0 +1,101 @@
+export type BackendMode = "standalone" | "native-bridge";
+
+export type VaultState =
+  | "signed_out"
+  | "locked"
+  | "unlocked"
+  | "account_changed"
+  | "disconnected";
+
+export type UnlockMethod =
+  | "master_password"
+  | "app_password"
+  | "touch_id"
+  | "windows_hello";
+
+export interface BackendCapabilities {
+  canSearchAll: boolean;
+  canViewCipherDetail: boolean;
+  canEditVault: boolean;
+  canSync: boolean;
+  canLockLocally: boolean;
+  canManageAuthLocally: boolean;
+}
+
+export interface BackendStatus {
+  mode: BackendMode;
+  state: VaultState;
+  accountLabel?: string;
+  email?: string;
+  serverUrl?: string;
+  lastSyncAt?: string;
+  unlockMethods: UnlockMethod[];
+  capabilities: BackendCapabilities;
+}
+
+export interface MatchSummary {
+  id: string;
+  revision: string;
+  name: string;
+  username: string;
+  hasTotp: boolean;
+  reprompt: boolean;
+}
+
+export interface ItemSelection {
+  url: string;
+  id: string;
+  revision: string;
+}
+
+export interface LoginSecret {
+  username: string;
+  password: string;
+}
+
+export interface TotpCode {
+  code: string;
+  expiresAt: number;
+}
+
+export interface CipherSummary {
+  id: string;
+  revision: string;
+  type: number;
+  name: string;
+  subtitle: string;
+  folderId?: string;
+  organizationId?: string;
+  favorite: boolean;
+  hasTotp: boolean;
+  reprompt: boolean;
+}
+
+export interface CipherUri {
+  uri: string;
+  match?: number | null;
+}
+
+export interface CipherDetail extends CipherSummary {
+  username?: string;
+  password?: string;
+  notes?: string;
+  uris: CipherUri[];
+}
+
+export interface VaultBackend {
+  readonly mode: BackendMode;
+  readonly capabilities: BackendCapabilities;
+
+  getStatus(): Promise<BackendStatus>;
+  requestUnlock(input?: { masterPassword?: string }): Promise<BackendStatus>;
+  listMatches(url: string): Promise<MatchSummary[]>;
+  getLoginSecret(selection: ItemSelection): Promise<LoginSecret>;
+  getTotp(selection: ItemSelection): Promise<TotpCode>;
+
+  lock?(): Promise<void>;
+  sync?(): Promise<BackendStatus>;
+  search?(query: string): Promise<CipherSummary[]>;
+  getCipher?(id: string): Promise<CipherDetail>;
+  getCipherTotp?(id: string): Promise<TotpCode>;
+}
