@@ -7,7 +7,7 @@ import type { MessageResponse, PrivilegedRequest } from "../src/core/messaging/p
 const CAPABILITIES = {
   canSearchAll: true,
   canViewCipherDetail: true,
-  canEditVault: false,
+  canEditVault: true,
   canSync: true,
   canLockLocally: true,
   canManageAuthLocally: true,
@@ -354,6 +354,115 @@ describe("popup UI flows", () => {
     await flushPromises();
 
     expect(wrapper.find("#gv-unlock-password").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("opens Generator view and switches between Password and Passphrase modes", async () => {
+    installBrowserMock((req) => {
+      switch (req.type) {
+        case "vault/status":
+          return { ok: true, data: makeStatus({ state: "unlocked", email: "alice@example.com" }) };
+        case "vault/matches-for-tab":
+          return { ok: true, data: [] };
+        case "vault/search":
+          return { ok: true, data: [] };
+        default:
+          return { ok: false, error: { code: "UNKNOWN", message: "Unexpected request" } };
+      }
+    });
+
+    const wrapper = mount(PopupApp);
+    await flushPromises();
+
+    await wrapper.find('button[aria-label="Open generator"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Generator");
+    const initialPassword = wrapper.find('[data-testid="generator-output"]').text();
+    expect(initialPassword).toHaveLength(20);
+
+    const passphraseTab = wrapper
+      .findAll('button[role="tab"]')
+      .find((btn) => btn.text() === "Passphrase");
+    await passphraseTab!.trigger("click");
+    await flushPromises();
+
+    const passphrase = wrapper.find('[data-testid="generator-output"]').text();
+    expect(passphrase.split("-")).toHaveLength(4);
+    wrapper.unmount();
+  });
+
+  it("opens Create Login pre-filled with active tab URL and submits vault/create-login", async () => {
+    const createdCipher: CipherDetail = {
+      id: "cipher-created",
+      revision: "2026-03-01T00:00:00Z",
+      type: 1,
+      name: "github.com",
+      subtitle: "octocat",
+      username: "octocat",
+      password: "generated-password",
+      favorite: false,
+      hasTotp: false,
+      reprompt: false,
+      uris: [{ uri: "https://github.com/login", match: null }],
+    };
+
+    const { sendMessage } = installBrowserMock(
+      (req) => {
+        switch (req.type) {
+          case "vault/status":
+            return {
+              ok: true,
+              data: makeStatus({ state: "unlocked", email: "alice@example.com" }),
+            };
+          case "vault/matches-for-tab":
+            return { ok: true, data: [] };
+          case "vault/search":
+            return { ok: true, data: [] };
+          case "vault/create-login":
+            return { ok: true, data: createdCipher };
+          default:
+            return { ok: false, error: { code: "UNKNOWN", message: "Unexpected request" } };
+        }
+      },
+      { id: 7, url: "https://github.com/login" },
+    );
+
+    const wrapper = mount(PopupApp);
+    await flushPromises();
+
+    await wrapper.find('button[aria-label="New login"]').trigger("click");
+    await flushPromises();
+
+    expect((wrapper.find("#gv-edit-name").element as HTMLInputElement).value).toBe("github.com");
+    expect(
+      (wrapper.find('input[aria-label="Website 1"]').element as HTMLInputElement).value,
+    ).toBe("https://github.com/login");
+
+    await wrapper.find("#gv-edit-username").setValue("octocat");
+
+    await wrapper.find('button[aria-label="Generate password"]').trigger("click");
+    await flushPromises();
+    const generated = wrapper.find('[data-testid="generator-output"]').text();
+    const useBtn = wrapper.findAll("button").find((btn) => btn.text().includes("Use password"));
+    await useBtn!.trigger("click");
+    await flushPromises();
+
+    expect((wrapper.find("#gv-edit-password").element as HTMLInputElement).value).toBe(generated);
+
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: "vault/create-login",
+      input: expect.objectContaining({
+        name: "github.com",
+        username: "octocat",
+        password: generated,
+        uris: [{ uri: "https://github.com/login", match: null }],
+      }),
+    });
+    expect(wrapper.text()).toContain("Login saved.");
     wrapper.unmount();
   });
 });

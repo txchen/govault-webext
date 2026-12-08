@@ -627,6 +627,49 @@ export class ApiClient {
     return raw as RawSyncPayload;
   }
 
+  async createCipher(
+    accessToken: string,
+    payload: Record<string, unknown>,
+  ): Promise<CipherRecord> {
+    const raw = await this.requestJson("POST", `${this.endpoints.apiUrl}/ciphers`, {
+      accessToken,
+      contentType: "application/json",
+      body: JSON.stringify(payload),
+    });
+    if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id) {
+      throw new ApiError("INVALID_RESPONSE", "Server returned an invalid cipher response.");
+    }
+    return raw as CipherRecord;
+  }
+
+  async updateCipher(
+    accessToken: string,
+    id: string,
+    payload: Record<string, unknown>,
+  ): Promise<CipherRecord> {
+    const raw = await this.requestJson(
+      "PUT",
+      `${this.endpoints.apiUrl}/ciphers/${encodeURIComponent(id)}`,
+      {
+        accessToken,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id) {
+      throw new ApiError("INVALID_RESPONSE", "Server returned an invalid cipher response.");
+    }
+    return raw as CipherRecord;
+  }
+
+  async softDeleteCipher(accessToken: string, id: string): Promise<void> {
+    await this.requestText(
+      "PUT",
+      `${this.endpoints.apiUrl}/ciphers/${encodeURIComponent(id)}/delete`,
+      { accessToken },
+    );
+  }
+
   private async requestJson(
     method: string,
     url: string,

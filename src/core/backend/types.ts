@@ -79,9 +79,33 @@ export interface CipherUri {
 export interface CipherDetail extends CipherSummary {
   username?: string;
   password?: string;
+  totp?: string;
   passwordHidden?: boolean;
   notes?: string;
   uris: CipherUri[];
+}
+
+export interface CreateLoginInput {
+  name: string;
+  username?: string;
+  password?: string;
+  totp?: string;
+  uris?: CipherUri[];
+  notes?: string;
+  folderId?: string | null;
+  favorite?: boolean;
+}
+
+export interface UpdateLoginInput {
+  id: string;
+  name: string;
+  username?: string;
+  password?: string;
+  totp?: string;
+  uris?: CipherUri[];
+  notes?: string;
+  folderId?: string | null;
+  favorite?: boolean;
 }
 
 export interface VaultBackend {
@@ -99,4 +123,7 @@ export interface VaultBackend {
   search?(query: string): Promise<CipherSummary[]>;
   getCipher?(id: string): Promise<CipherDetail>;
   getCipherTotp?(id: string): Promise<TotpCode>;
+  createLogin?(input: CreateLoginInput): Promise<CipherDetail>;
+  updateLogin?(input: UpdateLoginInput): Promise<CipherDetail>;
+  deleteCipher?(id: string): Promise<void>;
 }

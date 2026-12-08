@@ -10,10 +10,12 @@ import type {
   BackendStatus,
   CipherDetail,
   CipherSummary,
+  CreateLoginInput,
   ItemSelection,
   LoginSecret,
   MatchSummary,
   TotpCode,
+  UpdateLoginInput,
 } from "../backend/types";
 import { CryptoError } from "../crypto/symmetric";
 import type { UserSettings } from "../session/session";
@@ -32,6 +34,9 @@ export type PrivilegedRequest =
   | { type: "vault/get-cipher"; id: string }
   | { type: "vault/get-cipher-totp"; id: string }
   | { type: "vault/get-totp"; selection: ItemSelection }
+  | { type: "vault/create-login"; input: CreateLoginInput }
+  | { type: "vault/update-login"; input: UpdateLoginInput }
+  | { type: "vault/delete-cipher"; id: string }
   | { type: "vault/fill-tab"; tabId: number; id: string; revision: string; frameId?: number }
   | { type: "settings/get" }
   | { type: "settings/update"; patch: Partial<UserSettings> }
@@ -68,6 +73,9 @@ export interface RequestResultMap {
   "vault/get-cipher": CipherDetail;
   "vault/get-cipher-totp": TotpCode;
   "vault/get-totp": TotpCode;
+  "vault/create-login": CipherDetail;
+  "vault/update-login": CipherDetail;
+  "vault/delete-cipher": { deleted: true };
   "vault/fill-tab": FillTabResult;
   "settings/get": UserSettings;
   "settings/update": UserSettings;
@@ -283,6 +291,27 @@ export function createMessageRouter(
         case "vault/get-totp": {
           const req = message as Extract<PrivilegedRequest, { type: "vault/get-totp" }>;
           return okResponse(await backend.getTotp(req.selection));
+        }
+
+        case "vault/create-login": {
+          const req = message as Extract<PrivilegedRequest, { type: "vault/create-login" }>;
+          const created = await backend.createLogin(req.input);
+          await onStateChange?.();
+          return okResponse(created);
+        }
+
+        case "vault/update-login": {
+          const req = message as Extract<PrivilegedRequest, { type: "vault/update-login" }>;
+          const updated = await backend.updateLogin(req.input);
+          await onStateChange?.();
+          return okResponse(updated);
+        }
+
+        case "vault/delete-cipher": {
+          const req = message as Extract<PrivilegedRequest, { type: "vault/delete-cipher" }>;
+          await backend.deleteCipher(req.id);
+          await onStateChange?.();
+          return okResponse({ deleted: true as const });
         }
 
         case "vault/fill-tab": {

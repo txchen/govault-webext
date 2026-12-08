@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
+  Dices,
   KeyRound,
   Lock,
+  Plus,
   RefreshCw,
   Search,
   Settings,
@@ -27,6 +29,8 @@ import {
   sendRequest,
   type ActiveTabInfo,
 } from "../../../src/ui/runtime";
+import CipherEditorView from "./CipherEditorView.vue";
+import GeneratorView from "./GeneratorView.vue";
 import ItemDetailView from "./ItemDetailView.vue";
 
 defineProps<{
@@ -37,11 +41,15 @@ const emit = defineEmits<{
   statusUpdated: [status: BackendStatus];
 }>();
 
+type SubView = "list" | "detail" | "generator" | "create" | "edit";
+
 const activeTab = ref<ActiveTabInfo | null>(null);
 const matches = ref<MatchSummary[]>([]);
 const items = ref<CipherSummary[]>([]);
 const query = ref("");
+const subView = ref<SubView>("list");
 const selectedCipherId = ref<string | null>(null);
+const editingCipher = ref<CipherDetail | null>(null);
 
 const loadingMatches = ref(true);
 const syncing = ref(false);
@@ -154,6 +162,47 @@ async function fillFromDetail(cipher: CipherDetail) {
   await fillMatch(cipher.id, cipher.revision);
 }
 
+function openDetail(id: string) {
+  selectedCipherId.value = id;
+  subView.value = "detail";
+}
+
+function openCreate() {
+  editingCipher.value = null;
+  subView.value = "create";
+}
+
+function openEdit(cipher: CipherDetail) {
+  editingCipher.value = cipher;
+  subView.value = "edit";
+}
+
+function openGenerator() {
+  subView.value = "generator";
+}
+
+async function handleEditorSaved(saved: CipherDetail) {
+  const wasEdit = subView.value === "edit";
+  await Promise.all([loadMatches(), runSearch(query.value)]);
+  editingCipher.value = null;
+  if (wasEdit) {
+    selectedCipherId.value = saved.id;
+    subView.value = "detail";
+  } else {
+    selectedCipherId.value = null;
+    subView.value = "list";
+    showBanner("info", "Login saved.");
+  }
+}
+
+async function handleEditorDeleted() {
+  editingCipher.value = null;
+  selectedCipherId.value = null;
+  subView.value = "list";
+  await Promise.all([loadMatches(), runSearch(query.value)]);
+  showBanner("info", "Login deleted.");
+}
+
 async function copyMatchUsername(match: MatchSummary) {
   if (!match.username) {
     return;
@@ -214,12 +263,39 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <GeneratorView
+    v-if="subView === 'generator'"
+    @back="subView = 'list'"
+  />
+
+  <CipherEditorView
+    v-else-if="subView === 'create'"
+    mode="create"
+    :initial-url="activeTab?.url"
+    @cancel="subView = 'list'"
+    @saved="handleEditorSaved"
+  />
+
+  <CipherEditorView
+    v-else-if="subView === 'edit' && editingCipher"
+    mode="edit"
+    :initial-cipher="editingCipher"
+    @cancel="subView = 'detail'"
+    @saved="handleEditorSaved"
+    @deleted="handleEditorDeleted"
+  />
+
   <ItemDetailView
-    v-if="selectedCipherId"
+    v-else-if="subView === 'detail' && selectedCipherId"
     :cipher-id="selectedCipherId"
     :can-fill-tab="Boolean(activeTab) && matchingIds.has(selectedCipherId)"
-    @back="selectedCipherId = null"
+    :can-edit="status.capabilities.canEditVault"
+    @back="
+      selectedCipherId = null;
+      subView = 'list';
+    "
     @fill="fillFromDetail"
+    @edit="openEdit"
   />
 
   <section v-else class="flex h-full flex-col">
@@ -232,6 +308,25 @@ onUnmounted(() => {
       </div>
 
       <div class="flex items-center gap-0.5">
+        <button
+          v-if="status.capabilities.canEditVault"
+          type="button"
+          class="gv-btn-ghost px-1.5"
+          title="New login"
+          aria-label="New login"
+          @click="openCreate"
+        >
+          <Plus :size="15" />
+        </button>
+        <button
+          type="button"
+          class="gv-btn-ghost px-1.5"
+          title="Generator"
+          aria-label="Open generator"
+          @click="openGenerator"
+        >
+          <Dices :size="14" />
+        </button>
         <button
           type="button"
           class="gv-btn-ghost px-1.5"
@@ -344,7 +439,7 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                @click="selectedCipherId = match.id"
+                @click="openDetail(match.id)"
               >
                 <ItemEmblem :name="match.name" :type="1" :size="28" />
                 <div class="min-w-0 flex-1">
@@ -427,7 +522,7 @@ onUnmounted(() => {
             <button
               type="button"
               class="flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors hover:bg-[var(--gv-fill)]"
-              @click="selectedCipherId = item.id"
+              @click="openDetail(item.id)"
             >
               <ItemEmblem :name="item.name" :type="item.type" :size="26" />
               <div class="min-w-0 flex-1">

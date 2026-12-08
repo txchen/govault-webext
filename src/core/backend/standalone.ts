@@ -11,10 +11,23 @@ import {
 } from "../api/client";
 import { resolveEndpoints, type ServerEndpointInput } from "../api/endpoints";
 import { zeroBytes } from "../crypto/bytes";
-import { CipherType, decryptCiphers, type CipherRecord } from "../crypto/cipher";
+import {
+  CipherType,
+  decryptCipher,
+  decryptCiphers,
+  encryptCipher,
+  isUnsupportedV2Cipher,
+  type CipherRecord,
+  type CipherUriWire,
+} from "../crypto/cipher";
 import { deriveMasterKey, deriveMasterPasswordHash, normalizeEmail } from "../crypto/kdf";
 import { unwrapOrganizationKeys } from "../crypto/rsa";
-import { decryptUserKey, zeroSymmetricKey, type SymmetricKey } from "../crypto/symmetric";
+import {
+  CryptoError,
+  decryptUserKey,
+  zeroSymmetricKey,
+  type SymmetricKey,
+} from "../crypto/symmetric";
 import {
   clearAutoLock,
   scheduleAutoLock,
@@ -40,10 +53,13 @@ import type {
   BackendStatus,
   CipherDetail,
   CipherSummary,
+  CipherUri,
+  CreateLoginInput,
   ItemSelection,
   LoginSecret,
   MatchSummary,
   TotpCode,
+  UpdateLoginInput,
   VaultBackend,
 } from "./types";
 
@@ -54,6 +70,7 @@ export type BackendErrorCode =
   | "ORIGIN_MISMATCH"
   | "REVISION_MISMATCH"
   | "PASSWORD_HIDDEN"
+  | "UNSUPPORTED_CIPHER"
   | "NO_TOTP"
   | "INVALID_INPUT";
 
@@ -113,7 +130,7 @@ export const DEVICE_ID_STORAGE_KEY = "govault.deviceIdentifier.v1";
 const STANDALONE_CAPABILITIES: Readonly<BackendCapabilities> = Object.freeze({
   canSearchAll: true,
   canViewCipherDetail: true,
-  canEditVault: false,
+  canEditVault: true,
   canSync: true,
   canLockLocally: true,
   canManageAuthLocally: true,
@@ -265,6 +282,64 @@ function toMatchSummary(cipher: CipherRecord): MatchSummary {
     hasTotp: Boolean(cipher.login?.totp),
     reprompt: (cipher.reprompt ?? 0) !== 0,
   };
+}
+
+function toCipherDetail(
+  cipher: CipherRecord,
+  collectionsById: ReadonlyMap<string, SyncCollection>,
+): CipherDetail {
+  const hidden = isPasswordHidden(cipher, collectionsById);
+  const uris = Array.isArray(cipher.login?.uris)
+    ? cipher.login.uris
+        .filter(
+          (entry): entry is { uri: string; match?: number | null } =>
+            typeof entry.uri === "string" && entry.uri.length > 0,
+        )
+        .map((entry) => ({
+          uri: entry.uri,
+          ...(entry.match !== undefined ? { match: entry.match } : {}),
+        }))
+    : [];
+
+  return {
+    ...toCipherSummary(cipher),
+    ...(cipher.login?.username ? { username: cipher.login.username } : {}),
+    ...(!hidden && cipher.login?.password ? { password: cipher.login.password } : {}),
+    ...(!hidden && cipher.login?.totp ? { totp: cipher.login.totp } : {}),
+    ...(hidden ? { passwordHidden: true } : {}),
+    ...(cipher.notes ? { notes: cipher.notes } : {}),
+    uris,
+  };
+}
+
+function normalizeOptionalText(value: string | undefined): string | null {
+  return value !== undefined && value.length > 0 ? value : null;
+}
+
+function normalizeTrimmedText(value: string | undefined): string | null {
+  if (value === undefined) {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeUris(uris: CipherUri[] | undefined): CipherUriWire[] {
+  if (!Array.isArray(uris)) {
+    return [];
+  }
+  const normalized: CipherUriWire[] = [];
+  for (const entry of uris) {
+    const trimmed = typeof entry.uri === "string" ? entry.uri.trim() : "";
+    if (!trimmed) {
+      continue;
+    }
+    normalized.push({
+      uri: trimmed,
+      match: entry.match ?? null,
+    });
+  }
+  return normalized;
 }
 
 export class StandaloneBackend implements VaultBackend {
@@ -676,27 +751,7 @@ export class StandaloneBackend implements VaultBackend {
     if (!cipher || !isActiveCipher(cipher)) {
       throw new BackendError("NOT_FOUND", "Item not found.");
     }
-
-    const hidden = isPasswordHidden(cipher, unlocked.collectionsById);
-    const uris = Array.isArray(cipher.login?.uris)
-      ? cipher.login.uris
-          .filter((entry): entry is { uri: string; match?: number | null } =>
-            typeof entry.uri === "string" && entry.uri.length > 0,
-          )
-          .map((entry) => ({
-            uri: entry.uri,
-            ...(entry.match !== undefined ? { match: entry.match } : {}),
-          }))
-      : [];
-
-    return {
-      ...toCipherSummary(cipher),
-      ...(cipher.login?.username ? { username: cipher.login.username } : {}),
-      ...(!hidden && cipher.login?.password ? { password: cipher.login.password } : {}),
-      ...(hidden ? { passwordHidden: true } : {}),
-      ...(cipher.notes ? { notes: cipher.notes } : {}),
-      uris,
-    };
+    return toCipherDetail(cipher, unlocked.collectionsById);
   }
 
   async getCipherTotp(id: string): Promise<TotpCode> {
@@ -714,6 +769,191 @@ export class StandaloneBackend implements VaultBackend {
       code: generated.code,
       expiresAt: generated.expiresAt,
     };
+  }
+
+  async createLogin(input: CreateLoginInput): Promise<CipherDetail> {
+    const name = input.name.trim();
+    if (!name) {
+      throw new BackendError("INVALID_INPUT", "Item name is required.");
+    }
+
+    const unlocked = await this.ensureUnlocked();
+    const plainCipher: CipherRecord = {
+      id: "",
+      type: CipherType.Login,
+      folderId: input.folderId ?? null,
+      organizationId: null,
+      favorite: Boolean(input.favorite),
+      reprompt: 0,
+      encryptedFor: unlocked.snapshot.accountId,
+      name,
+      notes: normalizeOptionalText(input.notes),
+      archivedDate: null,
+      login: {
+        username: normalizeTrimmedText(input.username),
+        password: normalizeOptionalText(input.password),
+        totp: normalizeTrimmedText(input.totp),
+        uris: normalizeUris(input.uris),
+      },
+    };
+
+    const encrypted = await encryptCipher(plainCipher, unlocked.session.userKey);
+    const { id: _unusedId, ...payload } = encrypted;
+
+    const created = await this.runAuthenticated(unlocked, (api, token) =>
+      api.createCipher(token, payload),
+    );
+
+    const decrypted = await decryptCipher(
+      created,
+      unlocked.session.userKey,
+      unlocked.session.orgKeys,
+    );
+    if (this.cache !== unlocked) {
+      throw new BackendError("LOCKED", "Vault was locked during save.");
+    }
+
+    await this.upsertCipherInSnapshotAndCache(unlocked, created, decrypted);
+    return toCipherDetail(decrypted, unlocked.collectionsById);
+  }
+
+  async updateLogin(input: UpdateLoginInput): Promise<CipherDetail> {
+    const id = input.id.trim();
+    const name = input.name.trim();
+    if (!id || !name) {
+      throw new BackendError("INVALID_INPUT", "Item id and name are required.");
+    }
+
+    const unlocked = await this.ensureUnlocked();
+    const existingRaw = this.findRawCipher(unlocked.snapshot, id);
+    if (!existingRaw || existingRaw.deletedDate != null) {
+      throw new BackendError("NOT_FOUND", "Item not found.");
+    }
+    if (isUnsupportedV2Cipher(existingRaw)) {
+      throw new BackendError(
+        "UNSUPPORTED_CIPHER",
+        "This item uses an unsupported v2 format and cannot be edited.",
+      );
+    }
+    if (existingRaw.type !== CipherType.Login) {
+      throw new BackendError("UNSUPPORTED_CIPHER", "Only login items can be edited.");
+    }
+    if (isPasswordHidden(existingRaw, unlocked.collectionsById)) {
+      throw new BackendError(
+        "PASSWORD_HIDDEN",
+        "Password is hidden by collection permissions.",
+      );
+    }
+
+    let existingDecrypted: CipherRecord;
+    try {
+      existingDecrypted = await decryptCipher(
+        existingRaw,
+        unlocked.session.userKey,
+        unlocked.session.orgKeys,
+      );
+    } catch (err) {
+      if (err instanceof CryptoError && err.code === "MISSING_ORG_KEY") {
+        throw new BackendError(
+          "UNSUPPORTED_CIPHER",
+          "Organization key is unavailable for this item.",
+        );
+      }
+      throw err;
+    }
+
+    const merged: CipherRecord = {
+      ...existingDecrypted,
+      name,
+      ...(input.notes !== undefined ? { notes: normalizeOptionalText(input.notes) } : {}),
+      ...(input.folderId !== undefined ? { folderId: input.folderId } : {}),
+      ...(input.favorite !== undefined ? { favorite: input.favorite } : {}),
+      encryptedFor: unlocked.snapshot.accountId,
+      archivedDate: existingDecrypted.archivedDate ?? null,
+      ...(existingRaw.revisionDate ? { lastKnownRevisionDate: existingRaw.revisionDate } : {}),
+      login: {
+        ...(existingDecrypted.login ?? {}),
+        ...(input.username !== undefined
+          ? { username: normalizeTrimmedText(input.username) }
+          : {}),
+        ...(input.password !== undefined
+          ? { password: normalizeOptionalText(input.password) }
+          : {}),
+        ...(input.totp !== undefined ? { totp: normalizeTrimmedText(input.totp) } : {}),
+        ...(input.uris !== undefined ? { uris: normalizeUris(input.uris) } : {}),
+      },
+    };
+
+    const encrypted = await encryptCipher(
+      merged,
+      unlocked.session.userKey,
+      unlocked.session.orgKeys,
+    );
+    const { id: _cipherId, attachments: _attachments, ...payload } = encrypted;
+
+    const serverUpdated = await this.runAuthenticated(unlocked, (api, token) =>
+      api.updateCipher(token, id, payload),
+    );
+    const updated: CipherRecord =
+      (!Array.isArray(serverUpdated.collectionIds) || serverUpdated.collectionIds.length === 0) &&
+      Array.isArray(existingRaw.collectionIds) &&
+      existingRaw.collectionIds.length > 0
+        ? { ...serverUpdated, collectionIds: existingRaw.collectionIds }
+        : serverUpdated;
+
+    const decrypted = await decryptCipher(
+      updated,
+      unlocked.session.userKey,
+      unlocked.session.orgKeys,
+    );
+    if (this.cache !== unlocked) {
+      throw new BackendError("LOCKED", "Vault was locked during save.");
+    }
+
+    await this.upsertCipherInSnapshotAndCache(unlocked, updated, decrypted);
+    return toCipherDetail(decrypted, unlocked.collectionsById);
+  }
+
+  async deleteCipher(id: string): Promise<void> {
+    const trimmedId = id.trim();
+    if (!trimmedId) {
+      throw new BackendError("INVALID_INPUT", "Item id is required.");
+    }
+
+    const unlocked = await this.ensureUnlocked();
+    const existingRaw = this.findRawCipher(unlocked.snapshot, trimmedId);
+    if (!existingRaw || existingRaw.deletedDate != null) {
+      throw new BackendError("NOT_FOUND", "Item not found.");
+    }
+
+    await this.runAuthenticated(unlocked, (api, token) =>
+      api.softDeleteCipher(token, trimmedId),
+    );
+    if (this.cache !== unlocked) {
+      throw new BackendError("LOCKED", "Vault was locked during delete.");
+    }
+
+    const deletedDate = new Date(this.now()).toISOString();
+    const syncPayload = unlocked.snapshot.syncPayload;
+    if (syncPayload) {
+      const nextCiphers = (syncPayload.ciphers ?? []).map((entry) =>
+        entry.id === trimmedId ? { ...entry, deletedDate } : entry,
+      );
+      const updatedSnapshot = await this.snapshotStore.save({
+        ...unlocked.snapshot,
+        syncPayload: {
+          ...syncPayload,
+          ciphers: nextCiphers,
+        },
+      });
+      if (this.cache !== unlocked) {
+        throw new BackendError("LOCKED", "Vault was locked during delete.");
+      }
+      unlocked.snapshot = updatedSnapshot;
+    }
+
+    unlocked.ciphersById.delete(trimmedId);
+    unlocked.ciphers = unlocked.ciphers.filter((entry) => entry.id !== trimmedId);
   }
 
   private async getOrCreateDeviceIdentifier(): Promise<string> {
@@ -841,6 +1081,97 @@ export class StandaloneBackend implements VaultBackend {
       defaultMatchMode,
       equivalentDomains: unlocked.equivalentDomains,
     };
+  }
+
+  private findRawCipher(snapshot: VaultSnapshot, id: string): CipherRecord | undefined {
+    const list = snapshot.syncPayload?.ciphers;
+    if (!Array.isArray(list)) {
+      return undefined;
+    }
+    return list.find((entry) => entry.id === id);
+  }
+
+  private async runAuthenticated<T>(
+    unlocked: UnlockedCache,
+    operation: (api: ApiClient, accessToken: string) => Promise<T>,
+  ): Promise<T> {
+    const api = this.createApiClient(
+      unlocked.snapshot.endpoints,
+      unlocked.snapshot.deviceIdentifier,
+    );
+
+    try {
+      const result = await api.executeAuthenticated(
+        {
+          accessToken: unlocked.session.accessToken,
+          refreshToken: unlocked.snapshot.refreshToken,
+        },
+        (token) => operation(api, token),
+        async (refreshed) => {
+          if (this.cache !== unlocked) {
+            throw new BackendError("LOCKED", "Vault was locked during request.");
+          }
+          unlocked.session.accessToken = refreshed.access_token;
+          await this.sessionStore.save(unlocked.session);
+          if (
+            refreshed.refresh_token &&
+            refreshed.refresh_token !== unlocked.snapshot.refreshToken
+          ) {
+            unlocked.snapshot = await this.snapshotStore.save({
+              ...unlocked.snapshot,
+              refreshToken: refreshed.refresh_token,
+            });
+          }
+        },
+      );
+      if (this.cache !== unlocked) {
+        throw new BackendError("LOCKED", "Vault was locked during request.");
+      }
+      return result.data;
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "AUTH_EXPIRED") {
+        await this.lock();
+      }
+      throw err;
+    }
+  }
+
+  private async upsertCipherInSnapshotAndCache(
+    unlocked: UnlockedCache,
+    rawCipher: CipherRecord,
+    decryptedCipher: CipherRecord,
+  ): Promise<void> {
+    const syncPayload = unlocked.snapshot.syncPayload;
+    if (syncPayload) {
+      const existingList = syncPayload.ciphers ?? [];
+      const index = existingList.findIndex((entry) => entry.id === rawCipher.id);
+      const nextCiphers =
+        index >= 0
+          ? existingList.map((entry, idx) => (idx === index ? rawCipher : entry))
+          : [...existingList, rawCipher];
+
+      const updatedSnapshot = await this.snapshotStore.save({
+        ...unlocked.snapshot,
+        syncPayload: {
+          ...syncPayload,
+          ciphers: nextCiphers,
+        },
+      });
+      if (this.cache !== unlocked) {
+        throw new BackendError("LOCKED", "Vault was locked during save.");
+      }
+      unlocked.snapshot = updatedSnapshot;
+    }
+
+    unlocked.ciphersById.set(decryptedCipher.id, decryptedCipher);
+    const cacheIndex = unlocked.ciphers.findIndex((entry) => entry.id === decryptedCipher.id);
+    if (cacheIndex >= 0) {
+      unlocked.ciphers = unlocked.ciphers.map((entry, idx) =>
+        idx === cacheIndex ? decryptedCipher : entry,
+      );
+    } else {
+      unlocked.ciphers = [...unlocked.ciphers, decryptedCipher];
+    }
   }
 
   private async resolveAuthorizedLoginCipher(

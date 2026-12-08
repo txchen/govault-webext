@@ -13,7 +13,7 @@ const status = ref<BackendStatus>({
   capabilities: {
     canSearchAll: true,
     canViewCipherDetail: true,
-    canEditVault: false,
+    canEditVault: true,
     canSync: true,
     canLockLocally: true,
     canManageAuthLocally: true,

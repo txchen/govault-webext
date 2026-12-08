@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { ArrowLeft, Check, Copy, Eye, EyeOff, Globe, Loader2, Star, Wand2 } from "lucide-vue-next";
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  Globe,
+  Loader2,
+  Pencil,
+  Star,
+  Wand2,
+} from "lucide-vue-next";
 import { Separator } from "reka-ui";
 import type { CipherDetail, TotpCode } from "../../../src/core/backend/types";
 import ItemEmblem from "../../../src/ui/ItemEmblem.vue";
@@ -9,11 +20,13 @@ import { copyToClipboard, sendRequest } from "../../../src/ui/runtime";
 const props = defineProps<{
   cipherId: string;
   canFillTab?: boolean;
+  canEdit?: boolean;
 }>();
 
 const emit = defineEmits<{
   back: [];
   fill: [cipher: CipherDetail];
+  edit: [cipher: CipherDetail];
 }>();
 
 const cipher = ref<CipherDetail | null>(null);
@@ -181,6 +194,16 @@ onUnmounted(() => {
         class="shrink-0 fill-[var(--gv-star)] text-[var(--gv-star)]"
         aria-label="Favorite"
       />
+      <button
+        v-if="canEdit && cipher && isLogin && !isPasswordHidden"
+        type="button"
+        class="gv-btn-ghost shrink-0 px-1.5"
+        title="Edit login"
+        aria-label="Edit login"
+        @click="emit('edit', cipher)"
+      >
+        <Pencil :size="14" />
+      </button>
     </header>
 
     <div class="flex-1 overflow-y-auto p-3">

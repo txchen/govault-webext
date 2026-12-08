@@ -14,11 +14,13 @@ export type {
   CipherDetail,
   CipherSummary,
   CipherUri,
+  CreateLoginInput,
   ItemSelection,
   LoginSecret,
   MatchSummary,
   TotpCode,
   UnlockMethod,
+  UpdateLoginInput,
   VaultBackend,
   VaultState,
 } from "./types";
