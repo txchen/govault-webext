@@ -354,6 +354,16 @@ export function createMessageRouter(
         }
 
         case "content/list-matches": {
+          if (sender.frameId !== undefined && sender.frameId !== 0) {
+            return errorResponse(
+              "FORBIDDEN",
+              "Only top-level frames can list inline autofill matches.",
+            );
+          }
+          const settings = await backend.getSettings();
+          if (!settings.inlineAutofillEnabled) {
+            return errorResponse("INLINE_DISABLED", "Inline autofill is disabled.");
+          }
           const url = resolveSenderUrl(sender);
           if (!url) {
             return errorResponse("INVALID_URL", "Sender URL is unavailable.");
@@ -362,6 +372,12 @@ export function createMessageRouter(
         }
 
         case "content/fill-item": {
+          if (sender.frameId !== undefined && sender.frameId !== 0) {
+            return errorResponse(
+              "FORBIDDEN",
+              "Only top-level frames can fill logins.",
+            );
+          }
           const url = resolveSenderUrl(sender);
           if (!url) {
             return errorResponse("INVALID_URL", "Sender URL is unavailable.");
@@ -371,7 +387,20 @@ export function createMessageRouter(
           if (!id) {
             return errorResponse("INVALID_INPUT", "Item id is required.");
           }
-          return okResponse(await backend.getLoginSecret({ url, id, revision }));
+          const selection: ItemSelection = { url, id, revision };
+          const secret = await backend.getLoginSecret(selection);
+
+          const settings = await backend.getSettings();
+          if (settings.copyTotpOnAutofill) {
+            try {
+              const totp = await backend.getTotp(selection);
+              await onClipboardCopy?.(totp.code);
+            } catch {
+              // Best-effort TOTP copy; never block login fill.
+            }
+          }
+
+          return okResponse(secret);
         }
 
         default:

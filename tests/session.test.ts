@@ -118,6 +118,7 @@ describe("SettingsStore and auto-lock helpers", () => {
       autoLockTimeout: 5,
       lockOnIdle: false,
       defaultUriMatch: UriMatchMode.Host,
+      inlineAutofillEnabled: false,
       copyTotpOnAutofill: true,
       clipboardClearDelaySeconds: 45,
     });
@@ -126,10 +127,16 @@ describe("SettingsStore and auto-lock helpers", () => {
       autoLockTimeout: 5,
       lockOnIdle: false,
       defaultUriMatch: UriMatchMode.Host,
+      inlineAutofillEnabled: false,
       copyTotpOnAutofill: true,
       clipboardClearDelaySeconds: 45,
     });
     expect(await settings.load()).toEqual(updated);
+
+    const sanitized = await settings.update({
+      inlineAutofillEnabled: "invalid" as unknown as boolean,
+    });
+    expect(sanitized.inlineAutofillEnabled).toBe(true);
   });
 
   it("schedules and clears auto-lock alarms without polling", async () => {

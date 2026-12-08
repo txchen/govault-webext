@@ -27,6 +27,7 @@ export interface UserSettings {
   autoLockTimeout: AutoLockTimeout;
   lockOnIdle: boolean;
   defaultUriMatch: UriMatchMode;
+  inlineAutofillEnabled: boolean;
   copyTotpOnAutofill: boolean;
   clipboardClearDelaySeconds: number;
 }
@@ -35,6 +36,7 @@ export const DEFAULT_USER_SETTINGS: Readonly<UserSettings> = Object.freeze({
   autoLockTimeout: 15,
   lockOnIdle: true,
   defaultUriMatch: UriMatchMode.BaseDomain,
+  inlineAutofillEnabled: true,
   copyTotpOnAutofill: false,
   clipboardClearDelaySeconds: 30,
 });
@@ -212,6 +214,11 @@ function sanitizeSettings(raw: unknown): UserSettings {
     ? raw.defaultUriMatch
     : DEFAULT_USER_SETTINGS.defaultUriMatch;
 
+  const inlineAutofillEnabled =
+    typeof raw.inlineAutofillEnabled === "boolean"
+      ? raw.inlineAutofillEnabled
+      : DEFAULT_USER_SETTINGS.inlineAutofillEnabled;
+
   const copyTotpOnAutofill =
     typeof raw.copyTotpOnAutofill === "boolean"
       ? raw.copyTotpOnAutofill
@@ -228,6 +235,7 @@ function sanitizeSettings(raw: unknown): UserSettings {
     autoLockTimeout,
     lockOnIdle,
     defaultUriMatch,
+    inlineAutofillEnabled,
     copyTotpOnAutofill,
     clipboardClearDelaySeconds,
   };

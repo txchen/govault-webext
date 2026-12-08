@@ -1,4 +1,4 @@
-import { detectLoginFields } from "./detect";
+import { detectLoginFields, detectLoginFieldsForInput } from "./detect";
 
 export interface LoginCredentials {
   username: string;
@@ -26,8 +26,14 @@ export function setInputValue(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-export function applyLoginFill(doc: Document, credentials: LoginCredentials): FillResult {
-  const fields = detectLoginFields(doc);
+export function applyLoginFill(
+  doc: Document,
+  credentials: LoginCredentials,
+  targetInput?: HTMLInputElement | null,
+): FillResult {
+  const fields = targetInput
+    ? detectLoginFieldsForInput(doc, targetInput)
+    : detectLoginFields(doc);
   if (!fields) {
     return { filled: false, filledUsername: false, filledPassword: false };
   }

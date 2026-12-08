@@ -449,6 +449,7 @@ describe("Message router trust boundary", () => {
     });
 
     const sendMessageSpy = vi.fn(async () => ({}));
+    const clipboardCopySpy = vi.fn(async (_text: string) => {});
     const router = createMessageRouter({
       runtimeId: "ext-runtime-id",
       extensionUrlPrefix: "chrome-extension://ext-runtime-id/",
@@ -457,6 +458,7 @@ describe("Message router trust boundary", () => {
         get: async () => ({ id: 10, url: "https://example.com/login" }),
         sendMessage: sendMessageSpy,
       },
+      onClipboardCopy: clipboardCopySpy,
     });
 
     // Wrong runtime ID rejected.
@@ -526,15 +528,50 @@ describe("Message router trust boundary", () => {
       expect(fillSubframe.error.code).toBe("FORBIDDEN");
     }
 
-    // Subframe content script without sender.url must not fall back to sender.tab.url.
-    const subframeNoUrl = await router(
+    // Subframe content script calls are rejected with FORBIDDEN.
+    const subframeList = await router(
       { type: "content/list-matches" },
       { id: "ext-runtime-id", frameId: 2, tab: { id: 10, url: "https://example.com/login" } },
     );
-    expect(subframeNoUrl.ok).toBe(false);
-    if (!subframeNoUrl.ok) {
-      expect(subframeNoUrl.error.code).toBe("INVALID_URL");
+    expect(subframeList.ok).toBe(false);
+    if (!subframeList.ok) {
+      expect(subframeList.error.code).toBe("FORBIDDEN");
     }
+
+    const subframeFill = await router(
+      {
+        type: "content/fill-item",
+        id: "cipher-example",
+        revision: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "ext-runtime-id",
+        frameId: 2,
+        url: "https://example.com/login",
+        tab: { id: 10, url: "https://example.com/login" },
+      },
+    );
+    expect(subframeFill.ok).toBe(false);
+    if (!subframeFill.ok) {
+      expect(subframeFill.error.code).toBe("FORBIDDEN");
+    }
+
+    // Disabling inline autofill suppresses content/list-matches.
+    await backend.updateSettings({ inlineAutofillEnabled: false });
+    const disabledList = await router(
+      { type: "content/list-matches" },
+      {
+        id: "ext-runtime-id",
+        frameId: 0,
+        url: "https://example.com/login",
+        tab: { id: 10, url: "https://example.com/login" },
+      },
+    );
+    expect(disabledList.ok).toBe(false);
+    if (!disabledList.ok) {
+      expect(disabledList.error.code).toBe("INLINE_DISABLED");
+    }
+    await backend.updateSettings({ inlineAutofillEnabled: true });
 
     // Content script cannot spoof URL in payload for list-matches or fill-item.
     const spoofedList = await router(
@@ -557,18 +594,50 @@ describe("Message router trust boundary", () => {
       expect(spoofedFill.error.code).toBe("ORIGIN_MISMATCH");
     }
 
-    // Legitimate content script on example.com succeeds (using sender.tab.url fallback too).
+    // Legitimate content script on example.com succeeds and triggers TOTP auto-copy without returning TOTP.
+    await backend.updateSettings({ copyTotpOnAutofill: true });
     const legitFill = await router(
       {
         type: "content/fill-item",
         id: "cipher-example",
         revision: "2026-01-01T00:00:00Z",
       },
-      { id: "ext-runtime-id", tab: { id: 3, url: "https://example.com/login" } },
+      { id: "ext-runtime-id", frameId: 0, tab: { id: 3, url: "https://example.com/login" } },
     );
     expect(legitFill).toEqual({
       ok: true,
       data: { username: "alice", password: "super-secret-password" },
     });
+    expect(clipboardCopySpy).toHaveBeenCalledTimes(1);
+    expect(clipboardCopySpy.mock.calls[0]?.[0]).toMatch(/^\d{6}$/);
+
+    // Clipboard failure during optional TOTP auto-copy never aborts returning login credentials.
+    clipboardCopySpy.mockRejectedValueOnce(new Error("Clipboard unavailable"));
+    const fillDespiteClipboardError = await router(
+      {
+        type: "content/fill-item",
+        id: "cipher-example",
+        revision: "2026-01-01T00:00:00Z",
+      },
+      { id: "ext-runtime-id", frameId: 0, tab: { id: 3, url: "https://example.com/login" } },
+    );
+    expect(fillDespiteClipboardError).toEqual({
+      ok: true,
+      data: { username: "alice", password: "super-secret-password" },
+    });
+
+    // Hidden password collections and stale revisions remain blocked on content/fill-item.
+    const hiddenFill = await router(
+      {
+        type: "content/fill-item",
+        id: "cipher-hidden",
+        revision: "2026-01-02T00:00:00Z",
+      },
+      { id: "ext-runtime-id", frameId: 0, url: "https://example.com/team", tab: { id: 3, url: "https://example.com/team" } },
+    );
+    expect(hiddenFill.ok).toBe(false);
+    if (!hiddenFill.ok) {
+      expect(hiddenFill.error.code).toBe("PASSWORD_HIDDEN");
+    }
   });
 });

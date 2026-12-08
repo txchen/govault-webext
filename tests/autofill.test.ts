@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { detectLoginFields } from "../src/autofill/detect";
+import { classifyLoginInput, detectLoginFields, detectLoginFieldsForInput } from "../src/autofill/detect";
 import { applyLoginFill } from "../src/autofill/fill";
 
 describe("autofill detection and fill", () => {
@@ -150,5 +150,81 @@ describe("autofill detection and fill", () => {
     });
     expect(userInput.value).toBe("alice@example.com");
     expect(onInput).toHaveBeenCalledTimes(1);
+  });
+
+  it("classifies login inputs and distinguishes strong vs weak fields", () => {
+    document.body.innerHTML = `
+      <form id="login-form">
+        <input id="paired-text" type="text" name="acct" />
+        <input id="pw" type="password" autocomplete="current-password" />
+      </form>
+      <input id="new-pw" type="password" autocomplete="new-password" />
+      <input id="auto-user" type="text" autocomplete="username" />
+      <input id="newsletter-email" type="email" name="email" />
+      <input id="search" type="search" name="q" />
+      <input id="otp" type="text" autocomplete="one-time-code" />
+      <input id="generic" type="text" name="comment" />
+      <input id="readonly-pw" type="password" readonly />
+      <textarea id="notes"></textarea>
+    `;
+
+    expect(classifyLoginInput(document.getElementById("pw"))).toEqual({
+      kind: "password",
+      strong: true,
+    });
+    expect(classifyLoginInput(document.getElementById("paired-text"))).toEqual({
+      kind: "username",
+      strong: true,
+    });
+    expect(classifyLoginInput(document.getElementById("auto-user"))).toEqual({
+      kind: "username",
+      strong: true,
+    });
+    expect(classifyLoginInput(document.getElementById("new-pw"))).toEqual({
+      kind: "password",
+      strong: false,
+    });
+    expect(classifyLoginInput(document.getElementById("newsletter-email"))).toEqual({
+      kind: "username",
+      strong: false,
+    });
+
+    expect(classifyLoginInput(document.getElementById("search"))).toBeNull();
+    expect(classifyLoginInput(document.getElementById("otp"))).toBeNull();
+    expect(classifyLoginInput(document.getElementById("generic"))).toBeNull();
+    expect(classifyLoginInput(document.getElementById("readonly-pw"))).toBeNull();
+    expect(classifyLoginInput(document.getElementById("notes"))).toBeNull();
+  });
+
+  it("anchors targeted fill to the focused input form when multiple forms exist", () => {
+    document.body.innerHTML = `
+      <form id="signup">
+        <input id="signup-user" type="email" name="email" />
+        <input id="signup-pass" type="password" autocomplete="new-password" />
+      </form>
+      <form id="login">
+        <input id="login-user" type="email" name="email" />
+        <input id="login-pass" type="password" autocomplete="current-password" />
+      </form>
+    `;
+
+    const signupUser = document.getElementById("signup-user") as HTMLInputElement;
+    const signupPass = document.getElementById("signup-pass") as HTMLInputElement;
+    const loginUser = document.getElementById("login-user") as HTMLInputElement;
+    const loginPass = document.getElementById("login-pass") as HTMLInputElement;
+
+    const detected = detectLoginFieldsForInput(document, loginUser);
+    expect(detected).toEqual({ username: loginUser, password: loginPass });
+
+    const res = applyLoginFill(
+      document,
+      { username: "alice@example.com", password: "login-secret" },
+      loginUser,
+    );
+    expect(res).toEqual({ filled: true, filledUsername: true, filledPassword: true });
+    expect(loginUser.value).toBe("alice@example.com");
+    expect(loginPass.value).toBe("login-secret");
+    expect(signupUser.value).toBe("");
+    expect(signupPass.value).toBe("");
   });
 });

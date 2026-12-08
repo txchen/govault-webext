@@ -3,6 +3,11 @@ export interface DetectedLoginFields {
   password: HTMLInputElement | null;
 }
 
+export interface LoginInputClassification {
+  kind: "username" | "password";
+  strong: boolean;
+}
+
 const USERNAME_INPUT_TYPES = new Set(["", "text", "email", "tel"]);
 
 const EXCLUDED_FIELD_RE =
@@ -10,6 +15,23 @@ const EXCLUDED_FIELD_RE =
 
 const USERNAME_HINT_RE =
   /\b(user(name)?|e-?mail|login|log[-_ ]?in|sign[-_ ]?in|account|identifier|handle|member|phone|mobile)\b/i;
+
+function getAttr(el: Element, name: string): string {
+  return (el.getAttribute(name) ?? "").toLowerCase();
+}
+
+function getInputType(input: HTMLInputElement): string {
+  return (input.getAttribute("type") ?? input.type ?? "text").toLowerCase();
+}
+
+export function isStyleHidden(style: CSSStyleDeclaration): boolean {
+  return (
+    style.display === "none" ||
+    style.visibility === "hidden" ||
+    style.visibility === "collapse" ||
+    style.opacity === "0"
+  );
+}
 
 function fieldMetadata(input: HTMLInputElement): string {
   return [
@@ -35,12 +57,7 @@ function hasLayoutEngine(doc: Document): boolean {
 }
 
 export function isVisibleEditableInput(input: HTMLInputElement, checkRect: boolean): boolean {
-  if (input.disabled || input.readOnly) {
-    return false;
-  }
-
-  const rawType = (input.getAttribute("type") ?? input.type ?? "text").toLowerCase();
-  if (rawType === "hidden") {
+  if (input.disabled || input.readOnly || getInputType(input) === "hidden") {
     return false;
   }
 
@@ -50,16 +67,8 @@ export function isVisibleEditableInput(input: HTMLInputElement, checkRect: boole
     if (current.hidden || current.getAttribute("aria-hidden") === "true") {
       return false;
     }
-    if (view) {
-      const style = view.getComputedStyle(current);
-      if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        style.visibility === "collapse" ||
-        style.opacity === "0"
-      ) {
-        return false;
-      }
+    if (view && isStyleHidden(view.getComputedStyle(current))) {
+      return false;
     }
     current = current.parentElement;
   }
@@ -75,12 +84,12 @@ export function isVisibleEditableInput(input: HTMLInputElement, checkRect: boole
 }
 
 function isExcludedInput(input: HTMLInputElement): boolean {
-  const role = (input.getAttribute("role") ?? "").toLowerCase();
+  const role = getAttr(input, "role");
   if (role === "searchbox" || role === "combobox") {
     return true;
   }
 
-  const autocomplete = (input.getAttribute("autocomplete") ?? "").toLowerCase().trim();
+  const autocomplete = getAttr(input, "autocomplete").trim();
   if (autocomplete === "one-time-code" || autocomplete.startsWith("cc-")) {
     return true;
   }
@@ -94,24 +103,16 @@ function isExcludedInput(input: HTMLInputElement): boolean {
 }
 
 function isPasswordCandidate(input: HTMLInputElement): boolean {
-  const rawType = (input.getAttribute("type") ?? input.type ?? "").toLowerCase();
-  if (rawType !== "password") {
-    return false;
-  }
-  return !isExcludedInput(input);
+  return getInputType(input) === "password" && !isExcludedInput(input);
 }
 
 function isUsernameCandidate(input: HTMLInputElement): boolean {
-  const rawType = (input.getAttribute("type") ?? input.type ?? "text").toLowerCase();
-  if (!USERNAME_INPUT_TYPES.has(rawType)) {
-    return false;
-  }
-  return !isExcludedInput(input);
+  return USERNAME_INPUT_TYPES.has(getInputType(input)) && !isExcludedInput(input);
 }
 
 function scorePasswordInput(input: HTMLInputElement, activeElement: Element | null): number {
   let score = 10;
-  const autocomplete = (input.getAttribute("autocomplete") ?? "").toLowerCase();
+  const autocomplete = getAttr(input, "autocomplete");
   if (autocomplete.includes("current-password")) {
     score += 30;
   } else if (autocomplete.includes("new-password")) {
@@ -132,8 +133,8 @@ function scoreUsernameInput(
   requireStrongSignal: boolean,
 ): number {
   let score = 0;
-  const rawType = (input.getAttribute("type") ?? input.type ?? "text").toLowerCase();
-  const autocomplete = (input.getAttribute("autocomplete") ?? "").toLowerCase();
+  const rawType = getInputType(input);
+  const autocomplete = getAttr(input, "autocomplete");
 
   if (autocomplete.includes("username")) {
     score += 40;
@@ -180,64 +181,142 @@ function findPairedUsername(
     return null;
   }
 
-  let best: HTMLInputElement | null = null;
-  let bestScore = -1;
+  return pickBest(
+    scoped.slice(0, passwordIndex).filter(isUsernameCandidate),
+    (candidate) => {
+      const idx = scoped.indexOf(candidate);
+      const proximityBonus = Math.max(0, 12 - (passwordIndex - 1 - idx) * 3);
+      return scoreUsernameInput(candidate, activeElement, false) + proximityBonus;
+    },
+  );
+}
 
-  for (let i = passwordIndex - 1; i >= 0; i--) {
-    const candidate = scoped[i];
-    if (!candidate || !isUsernameCandidate(candidate)) {
-      continue;
-    }
-    const proximityBonus = Math.max(0, 12 - (passwordIndex - 1 - i) * 3);
-    const score = scoreUsernameInput(candidate, activeElement, false) + proximityBonus;
+function pickBest<T>(items: T[], scoreFn: (item: T) => number): T | null {
+  let best: T | null = null;
+  let bestScore = -1;
+  for (const item of items) {
+    const score = scoreFn(item);
     if (score > bestScore) {
-      best = candidate;
+      best = item;
       bestScore = score;
     }
   }
-
   return best;
+}
+
+function visibleInputs(root: ParentNode, checkRect: boolean): HTMLInputElement[] {
+  return Array.from(root.querySelectorAll("input")).filter((input) =>
+    isVisibleEditableInput(input, checkRect),
+  );
 }
 
 export function detectLoginFields(doc: Document): DetectedLoginFields | null {
   const checkRect = hasLayoutEngine(doc);
   const activeElement = doc.activeElement;
-  const inputs = Array.from(doc.querySelectorAll("input")).filter((input) =>
-    isVisibleEditableInput(input, checkRect),
+  const inputs = visibleInputs(doc, checkRect);
+
+  const bestPassword = pickBest(inputs.filter(isPasswordCandidate), (i) =>
+    scorePasswordInput(i, activeElement),
   );
+  if (bestPassword) {
+    return { username: findPairedUsername(bestPassword, inputs, activeElement), password: bestPassword };
+  }
 
-  const passwordInputs = inputs.filter(isPasswordCandidate);
-  if (passwordInputs.length > 0) {
-    let bestPassword = passwordInputs[0]!;
-    let bestPasswordScore = scorePasswordInput(bestPassword, activeElement);
-    for (let i = 1; i < passwordInputs.length; i++) {
-      const candidate = passwordInputs[i]!;
-      const score = scorePasswordInput(candidate, activeElement);
-      if (score > bestPasswordScore) {
-        bestPassword = candidate;
-        bestPasswordScore = score;
+  const bestUsername = pickBest(inputs.filter(isUsernameCandidate), (i) =>
+    scoreUsernameInput(i, activeElement, true),
+  );
+  return bestUsername ? { username: bestUsername, password: null } : null;
+}
+
+function hasPasswordPartnerInForm(input: HTMLInputElement, checkRect: boolean): boolean {
+  const form = input.form;
+  if (!form) return false;
+  for (const pw of form.querySelectorAll<HTMLInputElement>('input[type="password"]')) {
+    if (pw !== input && isPasswordCandidate(pw) && isVisibleEditableInput(pw, checkRect)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function classifyLoginInput(target: EventTarget | null): LoginInputClassification | null {
+  if (!(target instanceof HTMLInputElement) || target.disabled || target.readOnly) {
+    return null;
+  }
+
+  const rawType = getInputType(target);
+  const isPassword = rawType === "password";
+  if ((!isPassword && !USERNAME_INPUT_TYPES.has(rawType)) || isExcludedInput(target)) {
+    return null;
+  }
+
+  const checkRect = hasLayoutEngine(target.ownerDocument);
+  const autocomplete = getAttr(target, "autocomplete");
+
+  if (isPassword) {
+    return isVisibleEditableInput(target, checkRect)
+      ? { kind: "password", strong: !autocomplete.includes("new-password") }
+      : null;
+  }
+
+  const hasAutocompleteUsername = autocomplete.includes("username");
+  const hasPasswordPartner = hasPasswordPartnerInForm(target, checkRect);
+  if (
+    !hasAutocompleteUsername &&
+    !autocomplete.includes("email") &&
+    rawType !== "email" &&
+    !USERNAME_HINT_RE.test(fieldMetadata(target)) &&
+    !hasPasswordPartner
+  ) {
+    return null;
+  }
+
+  return isVisibleEditableInput(target, checkRect)
+    ? { kind: "username", strong: hasAutocompleteUsername || hasPasswordPartner }
+    : null;
+}
+
+function findPairedPassword(
+  usernameInput: HTMLInputElement,
+  scopedInputs: HTMLInputElement[],
+  activeElement: Element | null,
+): HTMLInputElement | null {
+  const userIndex = scopedInputs.indexOf(usernameInput);
+  return pickBest(
+    scopedInputs.filter((candidate, i) => {
+      if (candidate === usernameInput || !isPasswordCandidate(candidate)) return false;
+      if (!usernameInput.form && (candidate.form !== null || (userIndex >= 0 && i < userIndex))) {
+        return false;
       }
-    }
+      return true;
+    }),
+    (candidate) => {
+      const i = scopedInputs.indexOf(candidate);
+      const orderBonus = userIndex >= 0 && i > userIndex ? Math.max(0, 12 - (i - userIndex - 1) * 3) : 0;
+      return scorePasswordInput(candidate, activeElement) + orderBonus;
+    },
+  );
+}
 
-    const username = findPairedUsername(bestPassword, inputs, activeElement);
-    return { username, password: bestPassword };
+export function detectLoginFieldsForInput(
+  doc: Document,
+  targetInput: HTMLInputElement,
+): DetectedLoginFields | null {
+  const checkRect = hasLayoutEngine(doc);
+  if (!targetInput.isConnected || !isVisibleEditableInput(targetInput, checkRect)) {
+    return null;
   }
 
-  let bestUsername: HTMLInputElement | null = null;
-  let bestUsernameScore = -1;
-  for (const input of inputs) {
-    if (!isUsernameCandidate(input)) {
-      continue;
-    }
-    const score = scoreUsernameInput(input, activeElement, true);
-    if (score > bestUsernameScore) {
-      bestUsername = input;
-      bestUsernameScore = score;
-    }
+  const scopedInputs = visibleInputs(targetInput.form ?? doc, checkRect);
+
+  if (isPasswordCandidate(targetInput)) {
+    const username = findPairedUsername(targetInput, scopedInputs, targetInput);
+    return { username, password: targetInput };
   }
 
-  if (bestUsername) {
-    return { username: bestUsername, password: null };
+  if (isUsernameCandidate(targetInput)) {
+    const password = findPairedPassword(targetInput, scopedInputs, targetInput);
+    return { username: targetInput, password };
   }
 
   return null;
