@@ -267,9 +267,11 @@ describe("vault write operations", () => {
     expect(wireUpdate.key).toBe(wrappedCipherKey);
     expect(wireUpdate.organizationId).toBe("org-1");
     expect(wireUpdate.customTopLevel).toEqual({ preserved: true });
-    expect((wireUpdate.login as Record<string, unknown>).fido2Credentials).toEqual([
-      { credentialId: "cred-1" },
-    ]);
+    const wireFido2 = (wireUpdate.login as Record<string, unknown>).fido2Credentials as Array<
+      Record<string, unknown>
+    >;
+    expect(wireFido2).toHaveLength(1);
+    expect(String(wireFido2[0]?.credentialId)).toMatch(/^2\./);
 
     const savedSnapshot = await snapshotStore.load();
     const savedRaw = savedSnapshot?.syncPayload?.ciphers?.find((c) => c.id === "cipher-org");
@@ -282,6 +284,7 @@ describe("vault write operations", () => {
     );
     expect(decryptedWire.name).toBe("New Name");
     expect(decryptedWire.login?.password).toBe("new-password");
+    expect(decryptedWire.login?.fido2Credentials).toEqual([{ credentialId: "cred-1" }]);
   });
 
   it("updateLogin refuses hidePasswords items and unsupported v2 blobs", async () => {

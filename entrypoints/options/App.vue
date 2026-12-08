@@ -40,6 +40,7 @@ const settings = ref<UserSettings>({
   defaultUriMatch: 0,
   inlineAutofillEnabled: true,
   savePromptEnabled: true,
+  passkeysEnabled: true,
   copyTotpOnAutofill: false,
   clipboardClearDelaySeconds: 30,
   blockedDomains: [],
@@ -775,6 +776,29 @@ onUnmounted(() => {
                 aria-label="Prompt to save or update logins"
                 class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors data-[state=checked]:bg-[var(--gv-accent)] data-[state=unchecked]:bg-[var(--gv-fill-strong)]"
                 @update:model-value="(val) => updateSetting({ savePromptEnabled: val })"
+              >
+                <SwitchThumb
+                  class="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-[18px]"
+                />
+              </SwitchRoot>
+            </div>
+
+            <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+
+            <div class="flex items-center justify-between gap-4 px-4 py-3">
+              <div>
+                <div class="text-[13px] font-medium text-[var(--gv-fg)]">
+                  Use GoVault for passkeys
+                </div>
+                <p class="text-xs text-[var(--gv-fg2)]">
+                  Save and sign in with passkeys in GoVault. Falls back to browser or device passkeys when unavailable.
+                </p>
+              </div>
+              <SwitchRoot
+                :model-value="settings.passkeysEnabled"
+                aria-label="Use GoVault for passkeys"
+                class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors data-[state=checked]:bg-[var(--gv-accent)] data-[state=unchecked]:bg-[var(--gv-fill-strong)]"
+                @update:model-value="(val) => updateSetting({ passkeysEnabled: val })"
               >
                 <SwitchThumb
                   class="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-[18px]"

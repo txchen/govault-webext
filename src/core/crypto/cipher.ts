@@ -29,11 +29,29 @@ export interface CipherUriWire {
   [key: string]: unknown;
 }
 
+export interface CipherFido2CredentialWire {
+  credentialId?: string | null;
+  keyType?: string | null;
+  keyAlgorithm?: string | null;
+  keyCurve?: string | null;
+  keyValue?: string | null;
+  rpId?: string | null;
+  rpName?: string | null;
+  userHandle?: string | null;
+  userName?: string | null;
+  userDisplayName?: string | null;
+  counter?: string | null;
+  discoverable?: string | null;
+  creationDate?: string | null;
+  [key: string]: unknown;
+}
+
 export interface CipherLoginWire {
   username?: string | null;
   password?: string | null;
   totp?: string | null;
   uris?: CipherUriWire[] | null;
+  fido2Credentials?: CipherFido2CredentialWire[] | null;
   passwordRevisionDate?: string | null;
   [key: string]: unknown;
 }
@@ -141,6 +159,21 @@ export interface DecryptCiphersResult {
 
 const LOGIN_ENCRYPTED_FIELDS = ["username", "password", "totp"] as const;
 
+const FIDO2_ENCRYPTED_FIELDS = [
+  "credentialId",
+  "keyType",
+  "keyAlgorithm",
+  "keyCurve",
+  "keyValue",
+  "rpId",
+  "rpName",
+  "userHandle",
+  "userName",
+  "userDisplayName",
+  "counter",
+  "discoverable",
+] as const;
+
 const CARD_ENCRYPTED_FIELDS = [
   "cardholderName",
   "brand",
@@ -244,6 +277,13 @@ async function transformCipher(
     if (Array.isArray(cipher.login.uris)) {
       loginOut.uris = await Promise.all(
         cipher.login.uris.map((entry) => transformObjectFields(entry, ["uri"], transform)),
+      );
+    }
+    if (Array.isArray(cipher.login.fido2Credentials)) {
+      loginOut.fido2Credentials = await Promise.all(
+        cipher.login.fido2Credentials.map((entry) =>
+          transformObjectFields(entry, FIDO2_ENCRYPTED_FIELDS, transform),
+        ),
       );
     }
     out.login = loginOut;

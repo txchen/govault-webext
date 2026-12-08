@@ -71,6 +71,13 @@ export interface TotpCode {
   expiresAt: number;
 }
 
+export interface CipherPasskeySummary {
+  credentialId: string;
+  rpId: string;
+  userName?: string;
+  creationDate?: string;
+}
+
 export interface CipherSummary {
   id: string;
   revision: string;
@@ -81,6 +88,7 @@ export interface CipherSummary {
   organizationId?: string;
   favorite: boolean;
   hasTotp: boolean;
+  hasPasskey?: boolean;
   reprompt: boolean;
 }
 
@@ -121,6 +129,7 @@ export interface CipherDetail extends CipherSummary {
   passwordHidden?: boolean;
   notes?: string;
   uris: CipherUri[];
+  passkeys?: CipherPasskeySummary[];
   card?: CipherCard;
   identity?: CipherIdentity;
 }

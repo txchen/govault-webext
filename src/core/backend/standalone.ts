@@ -17,6 +17,7 @@ import {
   decryptCiphers,
   encryptCipher,
   isUnsupportedV2Cipher,
+  type CipherFido2CredentialWire,
   type CipherRecord,
   type CipherUriWire,
 } from "../crypto/cipher";
@@ -64,6 +65,7 @@ import type {
   CipherCard,
   CipherDetail,
   CipherIdentity,
+  CipherPasskeySummary,
   CipherSummary,
   CipherUri,
   CreateLoginInput,
@@ -82,10 +84,34 @@ export type BackendErrorCode =
   | "ORIGIN_MISMATCH"
   | "REVISION_MISMATCH"
   | "PASSWORD_HIDDEN"
+  | "REPROMPT_REQUIRED"
+  | "READ_ONLY"
   | "UNSUPPORTED_CIPHER"
   | "NO_TOTP"
   | "INVALID_INPUT"
   | "ACCOUNT_LIMIT";
+
+export interface StoredPasskeyRecord {
+  cipherId: string;
+  itemName: string;
+  reprompt: boolean;
+  credential: CipherFido2CredentialWire;
+}
+
+export interface PasskeyTargetRecord {
+  cipherId: string;
+  revision: string;
+  name: string;
+  username: string;
+}
+
+export interface SavePasskeyInput {
+  targetCipherId?: string;
+  name: string;
+  username?: string;
+  origin: string;
+  credential: CipherFido2CredentialWire;
+}
 
 export class BackendError extends Error {
   readonly code: BackendErrorCode;
@@ -292,7 +318,31 @@ function cipherMatchesQuery(cipher: CipherRecord, queryLower: string): boolean {
   return false;
 }
 
+function extractPasskeySummaries(cipher: CipherRecord): CipherPasskeySummary[] {
+  const list = cipher.login?.fido2Credentials;
+  if (!Array.isArray(list) || list.length === 0) {
+    return [];
+  }
+  const out: CipherPasskeySummary[] = [];
+  for (const entry of list) {
+    if (!entry || typeof entry.credentialId !== "string" || !entry.credentialId) {
+      continue;
+    }
+    out.push({
+      credentialId: entry.credentialId,
+      rpId: typeof entry.rpId === "string" ? entry.rpId : "",
+      ...(typeof entry.userName === "string" && entry.userName ? { userName: entry.userName } : {}),
+      ...(typeof entry.creationDate === "string" && entry.creationDate
+        ? { creationDate: entry.creationDate }
+        : {}),
+    });
+  }
+  return out;
+}
+
 function toCipherSummary(cipher: CipherRecord): CipherSummary {
+  const hasPasskey =
+    Array.isArray(cipher.login?.fido2Credentials) && cipher.login.fido2Credentials.length > 0;
   return {
     id: cipher.id,
     revision: cipher.revisionDate ?? "",
@@ -303,6 +353,7 @@ function toCipherSummary(cipher: CipherRecord): CipherSummary {
     ...(cipher.organizationId ? { organizationId: cipher.organizationId } : {}),
     favorite: Boolean(cipher.favorite),
     hasTotp: Boolean(cipher.login?.totp),
+    ...(hasPasskey ? { hasPasskey: true } : {}),
     reprompt: (cipher.reprompt ?? 0) !== 0,
   };
 }
@@ -375,6 +426,7 @@ function toCipherDetail(
     : [];
   const card = extractCard(cipher);
   const identity = extractIdentity(cipher);
+  const passkeys = hidden ? [] : extractPasskeySummaries(cipher);
 
   return {
     ...toCipherSummary(cipher),
@@ -384,6 +436,7 @@ function toCipherDetail(
     ...(hidden ? { passwordHidden: true } : {}),
     ...(cipher.notes ? { notes: cipher.notes } : {}),
     uris,
+    ...(passkeys.length > 0 ? { passkeys } : {}),
     ...(card ? { card } : {}),
     ...(identity ? { identity } : {}),
   };
@@ -1298,6 +1351,223 @@ export class StandaloneBackend implements VaultBackend {
 
     unlocked.ciphersById.delete(trimmedId);
     unlocked.ciphers = unlocked.ciphers.filter((entry) => entry.id !== trimmedId);
+  }
+
+  async listPasskeysForRpId(rpId: string): Promise<StoredPasskeyRecord[]> {
+    const unlocked = await this.ensureUnlocked();
+    const targetRp = rpId.toLowerCase();
+    const results: StoredPasskeyRecord[] = [];
+    for (const cipher of sortCiphers(unlocked.ciphers)) {
+      if (!isActiveCipher(cipher) || cipher.type !== CipherType.Login) {
+        continue;
+      }
+      if (isPasswordHidden(cipher, unlocked.collectionsById)) {
+        continue;
+      }
+      const list = cipher.login?.fido2Credentials;
+      if (!Array.isArray(list) || list.length === 0) {
+        continue;
+      }
+      for (const cred of list) {
+        if (
+          !cred ||
+          typeof cred.credentialId !== "string" ||
+          !cred.credentialId ||
+          typeof cred.rpId !== "string" ||
+          cred.rpId.toLowerCase() !== targetRp
+        ) {
+          continue;
+        }
+        results.push({
+          cipherId: cipher.id,
+          itemName: cipher.name ?? "",
+          reprompt: (cipher.reprompt ?? 0) !== 0,
+          credential: cred,
+        });
+      }
+    }
+    return results;
+  }
+
+  async listPasskeySaveTargets(origin: string): Promise<PasskeyTargetRecord[]> {
+    const unlocked = await this.ensureUnlocked();
+    const matchOptions = await this.getMatchOptions(unlocked);
+    const matched = sortCiphers(filterMatchingCiphers(unlocked.ciphers, origin, matchOptions));
+    const targets: PasskeyTargetRecord[] = [];
+    for (const cipher of matched) {
+      if ((cipher.reprompt ?? 0) !== 0) {
+        continue;
+      }
+      if (cipher.edit === false || isPasswordHidden(cipher, unlocked.collectionsById)) {
+        continue;
+      }
+      const raw = this.findRawCipher(unlocked.snapshot, cipher.id);
+      if (raw && (raw.edit === false || isUnsupportedV2Cipher(raw))) {
+        continue;
+      }
+      targets.push({
+        cipherId: cipher.id,
+        revision: cipher.revisionDate ?? "",
+        name: cipher.name ?? "",
+        username: cipher.login?.username ?? "",
+      });
+    }
+    return targets;
+  }
+
+  async savePasskeyCredential(input: SavePasskeyInput): Promise<CipherDetail> {
+    const unlocked = await this.ensureUnlocked();
+    const epoch = this.sessionEpoch;
+
+    if (input.targetCipherId) {
+      const id = input.targetCipherId.trim();
+      const existingRaw = this.findRawCipher(unlocked.snapshot, id);
+      if (!existingRaw || existingRaw.deletedDate != null) {
+        throw new BackendError("NOT_FOUND", "Item not found.");
+      }
+      if (isUnsupportedV2Cipher(existingRaw)) {
+        throw new BackendError(
+          "UNSUPPORTED_CIPHER",
+          "This item uses an unsupported v2 format and cannot be edited.",
+        );
+      }
+      if (existingRaw.type !== CipherType.Login) {
+        throw new BackendError("UNSUPPORTED_CIPHER", "Passkeys can only be saved to login items.");
+      }
+      if (existingRaw.edit === false) {
+        throw new BackendError("READ_ONLY", "This item is read-only.");
+      }
+      if (isPasswordHidden(existingRaw, unlocked.collectionsById)) {
+        throw new BackendError(
+          "PASSWORD_HIDDEN",
+          "Password is hidden by collection permissions.",
+        );
+      }
+      if ((existingRaw.reprompt ?? 0) !== 0) {
+        throw new BackendError(
+          "REPROMPT_REQUIRED",
+          "Master password reprompt is required for this item.",
+        );
+      }
+
+      const existingDecrypted = await decryptCipher(
+        existingRaw,
+        unlocked.session.userKey,
+        unlocked.session.orgKeys,
+      );
+      const existingCreds = Array.isArray(existingDecrypted.login?.fido2Credentials)
+        ? existingDecrypted.login.fido2Credentials
+        : [];
+      const merged: CipherRecord = {
+        ...existingDecrypted,
+        encryptedFor: unlocked.snapshot.accountId,
+        archivedDate: existingDecrypted.archivedDate ?? null,
+        ...(existingRaw.revisionDate ? { lastKnownRevisionDate: existingRaw.revisionDate } : {}),
+        login: {
+          ...(existingDecrypted.login ?? {}),
+          fido2Credentials: [...existingCreds, input.credential],
+        },
+      };
+
+      const encrypted = await encryptCipher(
+        merged,
+        unlocked.session.userKey,
+        unlocked.session.orgKeys,
+      );
+      const { id: _cipherId, attachments: _attachments, ...payload } = encrypted;
+      const serverUpdated = await this.runAuthenticated(unlocked, epoch, (api, token) =>
+        api.updateCipher(token, id, payload),
+      );
+      const updated: CipherRecord =
+        (!Array.isArray(serverUpdated.collectionIds) || serverUpdated.collectionIds.length === 0) &&
+        Array.isArray(existingRaw.collectionIds) &&
+        existingRaw.collectionIds.length > 0
+          ? { ...serverUpdated, collectionIds: existingRaw.collectionIds }
+          : serverUpdated;
+      const decrypted = await decryptCipher(
+        updated,
+        unlocked.session.userKey,
+        unlocked.session.orgKeys,
+      );
+      this.assertActiveUnlocked(unlocked, epoch, "Vault was locked during save.");
+      await this.upsertCipherInSnapshotAndCache(unlocked, epoch, updated, decrypted);
+      return toCipherDetail(decrypted, unlocked.collectionsById);
+    }
+
+    const name = input.name.trim() || input.credential.rpId || "Passkey";
+    const plainCipher: CipherRecord = {
+      id: "",
+      type: CipherType.Login,
+      folderId: null,
+      organizationId: null,
+      favorite: false,
+      reprompt: 0,
+      encryptedFor: unlocked.snapshot.accountId,
+      name,
+      notes: null,
+      archivedDate: null,
+      login: {
+        username: normalizeTrimmedText(input.username),
+        password: null,
+        totp: null,
+        uris: [{ uri: input.origin, match: null }],
+        fido2Credentials: [input.credential],
+      },
+    };
+
+    const encrypted = await encryptCipher(plainCipher, unlocked.session.userKey);
+    const { id: _unusedId, ...payload } = encrypted;
+    const created = await this.runAuthenticated(unlocked, epoch, (api, token) =>
+      api.createCipher(token, payload),
+    );
+    const decrypted = await decryptCipher(
+      created,
+      unlocked.session.userKey,
+      unlocked.session.orgKeys,
+    );
+    this.assertActiveUnlocked(unlocked, epoch, "Vault was locked during save.");
+    await this.upsertCipherInSnapshotAndCache(unlocked, epoch, created, decrypted);
+    return toCipherDetail(decrypted, unlocked.collectionsById);
+  }
+
+  async getPasskeyForAssertion(
+    cipherId: string,
+    credentialId: string,
+    rpId: string,
+  ): Promise<CipherFido2CredentialWire> {
+    const unlocked = await this.ensureUnlocked();
+    const cipher = unlocked.ciphersById.get(cipherId);
+    if (!cipher || !isActiveCipher(cipher) || cipher.type !== CipherType.Login) {
+      throw new BackendError("NOT_FOUND", "Passkey item not found.");
+    }
+    if (isPasswordHidden(cipher, unlocked.collectionsById)) {
+      throw new BackendError(
+        "PASSWORD_HIDDEN",
+        "Password is hidden by collection permissions.",
+      );
+    }
+    if ((cipher.reprompt ?? 0) !== 0) {
+      throw new BackendError(
+        "REPROMPT_REQUIRED",
+        "Master password reprompt is required for this passkey.",
+      );
+    }
+    const targetRp = rpId.toLowerCase();
+    const list = cipher.login?.fido2Credentials;
+    if (!Array.isArray(list)) {
+      throw new BackendError("NOT_FOUND", "Passkey not found.");
+    }
+    const found = list.find(
+      (entry) =>
+        entry &&
+        entry.credentialId === credentialId &&
+        typeof entry.rpId === "string" &&
+        entry.rpId.toLowerCase() === targetRp,
+    );
+    if (!found) {
+      throw new BackendError("NOT_FOUND", "Passkey not found.");
+    }
+    return found;
   }
 
   private async getOrCreateDeviceIdentifier(): Promise<string> {

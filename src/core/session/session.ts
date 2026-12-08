@@ -38,6 +38,7 @@ export interface UserSettings {
   defaultUriMatch: UriMatchMode;
   inlineAutofillEnabled: boolean;
   savePromptEnabled: boolean;
+  passkeysEnabled: boolean;
   copyTotpOnAutofill: boolean;
   clipboardClearDelaySeconds: number;
   blockedDomains: string[];
@@ -50,6 +51,7 @@ export const DEFAULT_USER_SETTINGS: Readonly<UserSettings> = Object.freeze({
   defaultUriMatch: UriMatchMode.BaseDomain,
   inlineAutofillEnabled: true,
   savePromptEnabled: true,
+  passkeysEnabled: true,
   copyTotpOnAutofill: false,
   clipboardClearDelaySeconds: 30,
   blockedDomains: [],
@@ -252,6 +254,11 @@ function sanitizeSettings(raw: unknown): UserSettings {
       ? raw.savePromptEnabled
       : DEFAULT_USER_SETTINGS.savePromptEnabled;
 
+  const passkeysEnabled =
+    typeof raw.passkeysEnabled === "boolean"
+      ? raw.passkeysEnabled
+      : DEFAULT_USER_SETTINGS.passkeysEnabled;
+
   const copyTotpOnAutofill =
     typeof raw.copyTotpOnAutofill === "boolean"
       ? raw.copyTotpOnAutofill
@@ -273,6 +280,7 @@ function sanitizeSettings(raw: unknown): UserSettings {
     defaultUriMatch,
     inlineAutofillEnabled,
     savePromptEnabled,
+    passkeysEnabled,
     copyTotpOnAutofill,
     clipboardClearDelaySeconds,
     blockedDomains,

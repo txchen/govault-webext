@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  KeyRound,
   Loader2,
   Pencil,
   Star,
@@ -673,6 +674,27 @@ onUnmounted(() => {
               <Copy v-else :size="14" />
             </button>
           </div>
+        </div>
+
+        <div
+          v-if="isLogin && cipher.passkeys && cipher.passkeys.length > 0"
+          data-testid="passkey-section"
+          class="overflow-hidden rounded-lg border border-[var(--gv-line)] bg-[var(--gv-surface)] px-3 py-2"
+        >
+          <div class="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-[var(--gv-fg2)]">
+            <KeyRound :size="12" class="text-[var(--gv-accent)]" />
+            <span>{{ cipher.passkeys.length === 1 ? "Passkey" : `Passkeys (${cipher.passkeys.length})` }}</span>
+          </div>
+          <ul class="flex flex-col gap-1">
+            <li
+              v-for="pk in cipher.passkeys"
+              :key="pk.credentialId"
+              class="flex items-center justify-between gap-2 text-xs text-[var(--gv-fg)]"
+            >
+              <span class="truncate font-medium">{{ pk.rpId }}</span>
+              <span v-if="pk.userName" class="truncate text-[var(--gv-fg2)]">{{ pk.userName }}</span>
+            </li>
+          </ul>
         </div>
 
         <div

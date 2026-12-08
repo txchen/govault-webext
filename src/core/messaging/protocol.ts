@@ -25,6 +25,22 @@ import type {
 } from "../backend/types";
 import { CipherType } from "../crypto/cipher";
 import { CryptoError } from "../crypto/symmetric";
+import {
+  assertPasskey,
+  createPasskey,
+  preparePasskeyCreate,
+  preparePasskeyGet,
+} from "../passkey/service";
+import type {
+  PasskeyAssertRequest,
+  PasskeyAssertResponsePayload,
+  PasskeyCreateRequest,
+  PasskeyCreateResponsePayload,
+  PasskeyPrepareCreateRequest,
+  PasskeyPrepareCreateResult,
+  PasskeyPrepareGetRequest,
+  PasskeyPrepareGetResult,
+} from "../passkey/types";
 import { isUrlBlocked, type UserSettings } from "../session/session";
 import {
   isHttpUrl,
@@ -70,7 +86,11 @@ export type ContentRequest =
   | { type: "content/fill-item"; id: string; revision: string }
   | { type: "content/capture-login"; username: string; password: string }
   | { type: "content/confirm-pending-save"; promptId: string }
-  | { type: "content/dismiss-pending-save"; promptId: string };
+  | { type: "content/dismiss-pending-save"; promptId: string }
+  | { type: "content/passkey-prepare-create"; payload: PasskeyPrepareCreateRequest }
+  | { type: "content/passkey-create"; payload: PasskeyCreateRequest }
+  | { type: "content/passkey-prepare-get"; payload: PasskeyPrepareGetRequest }
+  | { type: "content/passkey-assert"; payload: PasskeyAssertRequest };
 
 export type RuntimeRequest = PrivilegedRequest | ContentRequest;
 
@@ -140,6 +160,10 @@ export interface RequestResultMap {
   "content/capture-login": { prompt: SavePromptMetadata | null };
   "content/confirm-pending-save": { saved: true };
   "content/dismiss-pending-save": { dismissed: boolean };
+  "content/passkey-prepare-create": PasskeyPrepareCreateResult;
+  "content/passkey-create": PasskeyCreateResponsePayload;
+  "content/passkey-prepare-get": PasskeyPrepareGetResult;
+  "content/passkey-assert": PasskeyAssertResponsePayload;
 }
 
 export interface MessageError {
@@ -845,6 +869,122 @@ export function createMessageRouter(
             return okResponse({ dismissed: false });
           }
           return okResponse({ dismissed: pendingSaves.dismiss(tabId, promptId, senderUrl) });
+        }
+
+        case "content/passkey-prepare-create": {
+          if (sender.frameId !== 0) {
+            return errorResponse("FORBIDDEN", "Passkeys are only allowed in top-level frames.");
+          }
+          const senderUrl = typeof sender.url === "string" ? sender.url : "";
+          if (!senderUrl) {
+            return errorResponse("INVALID_URL", "Sender URL is unavailable.");
+          }
+          const payload = isRecord(message.payload)
+            ? (message.payload as unknown as PasskeyPrepareCreateRequest)
+            : null;
+          if (!payload) {
+            return errorResponse("INVALID_INPUT", "Missing passkey payload.");
+          }
+          const [settings, active] = await Promise.all([getSettings(), getActive()]);
+          return okResponse(
+            await preparePasskeyCreate(
+              {
+                senderUrl,
+                senderFrameId: sender.frameId,
+                settings,
+                isStandaloneActive: active.mode === "standalone",
+                standalone: standaloneFallback,
+              },
+              payload,
+            ),
+          );
+        }
+
+        case "content/passkey-create": {
+          if (sender.frameId !== 0) {
+            return errorResponse("FORBIDDEN", "Passkeys are only allowed in top-level frames.");
+          }
+          const senderUrl = typeof sender.url === "string" ? sender.url : "";
+          if (!senderUrl) {
+            return errorResponse("INVALID_URL", "Sender URL is unavailable.");
+          }
+          const payload = isRecord(message.payload)
+            ? (message.payload as unknown as PasskeyCreateRequest)
+            : null;
+          if (!payload) {
+            return errorResponse("INVALID_INPUT", "Missing passkey payload.");
+          }
+          const [settings, active] = await Promise.all([getSettings(), getActive()]);
+          const created = await createPasskey(
+            {
+              senderUrl,
+              senderFrameId: sender.frameId,
+              settings,
+              isStandaloneActive: active.mode === "standalone",
+              standalone: standaloneFallback,
+            },
+            payload,
+          );
+          await onStateChange?.();
+          return okResponse(created);
+        }
+
+        case "content/passkey-prepare-get": {
+          if (sender.frameId !== 0) {
+            return errorResponse("FORBIDDEN", "Passkeys are only allowed in top-level frames.");
+          }
+          const senderUrl = typeof sender.url === "string" ? sender.url : "";
+          if (!senderUrl) {
+            return errorResponse("INVALID_URL", "Sender URL is unavailable.");
+          }
+          const payload = isRecord(message.payload)
+            ? (message.payload as unknown as PasskeyPrepareGetRequest)
+            : null;
+          if (!payload) {
+            return errorResponse("INVALID_INPUT", "Missing passkey payload.");
+          }
+          const [settings, active] = await Promise.all([getSettings(), getActive()]);
+          return okResponse(
+            await preparePasskeyGet(
+              {
+                senderUrl,
+                senderFrameId: sender.frameId,
+                settings,
+                isStandaloneActive: active.mode === "standalone",
+                standalone: standaloneFallback,
+              },
+              payload,
+            ),
+          );
+        }
+
+        case "content/passkey-assert": {
+          if (sender.frameId !== 0) {
+            return errorResponse("FORBIDDEN", "Passkeys are only allowed in top-level frames.");
+          }
+          const senderUrl = typeof sender.url === "string" ? sender.url : "";
+          if (!senderUrl) {
+            return errorResponse("INVALID_URL", "Sender URL is unavailable.");
+          }
+          const payload = isRecord(message.payload)
+            ? (message.payload as unknown as PasskeyAssertRequest)
+            : null;
+          if (!payload) {
+            return errorResponse("INVALID_INPUT", "Missing passkey payload.");
+          }
+          const [settings, active] = await Promise.all([getSettings(), getActive()]);
+          return okResponse(
+            await assertPasskey(
+              {
+                senderUrl,
+                senderFrameId: sender.frameId,
+                settings,
+                isStandaloneActive: active.mode === "standalone",
+                standalone: standaloneFallback,
+              },
+              payload,
+            ),
+          );
         }
 
         default:
