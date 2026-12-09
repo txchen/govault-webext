@@ -324,5 +324,5 @@ export async function clearAutoLock(alarms: AlarmScheduler): Promise<void> {
 }
 
 export function shouldLockOnIdleState(state: string, settings: UserSettings): boolean {
-  return settings.lockOnIdle && state === "locked" && settings.autoLockTimeout !== "never";
+  return settings.lockOnIdle && state === "locked";
 }

@@ -11,6 +11,7 @@ export interface PasskeyPrepareCreateRequest {
   userHandle: string;
   excludeCredentialIds: string[];
   pubKeyCredParams: PasskeyCredParam[];
+  userVerification?: string;
 }
 
 export interface PasskeySaveTarget {
@@ -41,6 +42,7 @@ export interface PasskeyCreateRequest {
   discoverable: boolean;
   credProps?: boolean;
   targetCipherId?: string;
+  userVerification?: string;
 }
 
 export interface PasskeyCreateResponsePayload {
@@ -58,6 +60,7 @@ export interface PasskeyCreateResponsePayload {
 export interface PasskeyPrepareGetRequest {
   rpId?: string;
   allowCredentialIds: string[];
+  userVerification?: string;
 }
 
 export interface PasskeyCandidate {
@@ -84,6 +87,7 @@ export interface PasskeyAssertRequest {
   cipherId: string;
   credentialId: string;
   allowCredentialIds: string[];
+  userVerification?: string;
 }
 
 export interface PasskeyAssertResponsePayload {

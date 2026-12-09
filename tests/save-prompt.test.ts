@@ -69,6 +69,7 @@ async function makeEncryptedLogin(
     password: string;
     uri: string;
     collectionIds?: string[];
+    reprompt?: number;
   },
 ): Promise<CipherRecord> {
   return encryptCipher(
@@ -79,7 +80,7 @@ async function makeEncryptedLogin(
       folderId: null,
       organizationId: null,
       favorite: false,
-      reprompt: 0,
+      reprompt: fields.reprompt ?? 0,
       revisionDate: "2026-01-01T00:00:00.000Z",
       collectionIds: fields.collectionIds,
       login: {
@@ -835,5 +836,62 @@ describe("save prompt capture and closed Shadow DOM toast", () => {
     expect(transport.captureLogin).not.toHaveBeenCalled();
 
     controller.destroy();
+  });
+
+  it("skips save-prompt updates for reprompt items and rejects confirm-pending-save with REPROMPT_REQUIRED", async () => {
+    const userKey = generateSymmetricKey();
+    const repromptCipher = await makeEncryptedLogin(userKey, {
+      id: "cipher-reprompt",
+      name: "Protected Bank",
+      username: "alice@example.com",
+      password: "old-password",
+      uri: "https://bank.example.com/login",
+      reprompt: 1,
+    });
+
+    const { router, pendingSaves, updatedPayloads } = await setupRouterEnv({
+      userKey,
+      ciphers: [repromptCipher],
+    });
+
+    const sender: MessageSender = {
+      id: RUNTIME_ID,
+      frameId: 0,
+      url: "https://bank.example.com/login",
+      tab: { id: 42, url: "https://bank.example.com/login" },
+    };
+
+    const capture = await router(
+      {
+        type: "content/capture-login",
+        username: "alice@example.com",
+        password: "new-password",
+      },
+      sender,
+    );
+    expect(capture).toEqual({ ok: true, data: { prompt: null } });
+
+    const pending = pendingSaves.set(42, {
+      mode: "update",
+      url: "https://bank.example.com/login",
+      host: "bank.example.com",
+      itemName: "Protected Bank",
+      username: "alice@example.com",
+      password: "new-password",
+      cipherId: "cipher-reprompt",
+    });
+
+    const confirm = await router(
+      {
+        type: "content/confirm-pending-save",
+        promptId: pending.promptId,
+      },
+      sender,
+    );
+    expect(confirm.ok).toBe(false);
+    if (!confirm.ok) {
+      expect(confirm.error.code).toBe("REPROMPT_REQUIRED");
+    }
+    expect(updatedPayloads).toHaveLength(0);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { DeviceType, type FetchLike, type RawSyncPayload } from "../src/core/api/client";
 import { BackendError, StandaloneBackend } from "../src/core/backend/standalone";
-import { CipherType, encryptCipher, type CipherRecord } from "../src/core/crypto/cipher";
+import { CipherType, decryptCipher, encryptCipher, type CipherRecord } from "../src/core/crypto/cipher";
 import { deriveMasterKey, KdfType, type KdfConfig } from "../src/core/crypto/kdf";
 import {
   encryptBytes,
@@ -90,6 +90,7 @@ async function buildEncryptedFixtures() {
       login: {
         username: "team",
         password: "must-not-leak",
+        totp: TEST_TOTP_SECRET,
         uris: [{ uri: "https://example.com/team" }],
       },
     },
@@ -258,10 +259,12 @@ describe("StandaloneBackend", () => {
     const detailTotp = await backendB.getCipherTotp("cipher-other");
     expect(detailTotp.code).toMatch(/^\d{6}$/);
 
-    // 5. hidePasswords enforcement in getCipher and getLoginSecret.
+    // 5. hidePasswords enforcement in getCipher, getLoginSecret, getTotp, and getCipherTotp.
     const hiddenDetail = await backendB.getCipher("cipher-hidden");
     expect(hiddenDetail.username).toBe("team");
     expect(hiddenDetail.password).toBeUndefined();
+    expect(hiddenDetail.passwordHidden).toBe(true);
+    expect(hiddenDetail.hasTotp).toBe(false);
 
     await expect(
       backendB.getLoginSecret({
@@ -270,6 +273,18 @@ describe("StandaloneBackend", () => {
         revision: "2026-01-02T00:00:00Z",
       }),
     ).rejects.toMatchObject({ code: "PASSWORD_HIDDEN" });
+
+    await expect(
+      backendB.getTotp({
+        url: "https://example.com/team",
+        id: "cipher-hidden",
+        revision: "2026-01-02T00:00:00Z",
+      }),
+    ).rejects.toMatchObject({ code: "PASSWORD_HIDDEN" });
+
+    await expect(backendB.getCipherTotp("cipher-hidden")).rejects.toMatchObject({
+      code: "PASSWORD_HIDDEN",
+    });
 
     // 6. sync() with single-retry 401 refresh persists rotated tokens.
     mode = "expire-once";
@@ -509,7 +524,12 @@ describe("Message router trust boundary", () => {
     expect(fillTopFrame).toEqual({ ok: true, data: { filled: true } });
     expect(sendMessageSpy).toHaveBeenCalledWith(
       10,
-      { type: "content/apply-fill", username: "alice", password: "super-secret-password" },
+      {
+        type: "content/apply-fill",
+        expectedUrl: "https://example.com/login",
+        username: "alice",
+        password: "super-secret-password",
+      },
       { frameId: 0 },
     );
 
@@ -639,5 +659,246 @@ describe("Message router trust boundary", () => {
     if (!hiddenFill.ok) {
       expect(hiddenFill.error.code).toBe("PASSWORD_HIDDEN");
     }
+  });
+
+  it("prepends passwordHistory (bounded to 5) and sets passwordRevisionDate on password change", async () => {
+    const localStorage = createStorageAdapter();
+    const sessionStorage = createStorageAdapter();
+    const userKey = generateSymmetricKey();
+    const nowIso = new Date(FIXED_NOW_MS).toISOString();
+
+    const encryptedCipher = await encryptCipher(
+      {
+        id: "cipher-hist",
+        type: CipherType.Login,
+        revisionDate: "2026-01-01T00:00:00Z",
+        name: "History Site",
+        passwordHistory: [
+          { password: "old-1", lastUsedDate: "2025-05-01T00:00:00Z" },
+          { password: "old-2", lastUsedDate: "2025-04-01T00:00:00Z" },
+          { password: "old-3", lastUsedDate: "2025-03-01T00:00:00Z" },
+          { password: "old-4", lastUsedDate: "2025-02-01T00:00:00Z" },
+          { password: "old-5", lastUsedDate: "2025-01-01T00:00:00Z" },
+        ],
+        login: {
+          username: "alice",
+          password: "current-password",
+          uris: [{ uri: "https://example.com" }],
+        },
+      },
+      userKey,
+    );
+
+    const snapshotStore = new SnapshotStore(localStorage);
+    await snapshotStore.save({
+      endpoints: {
+        preset: "self-hosted",
+        baseUrl: "https://vault.example.com",
+        apiUrl: "https://vault.example.com/api",
+        identityUrl: "https://vault.example.com/identity",
+        webVaultUrl: "https://vault.example.com",
+      },
+      email: TEST_EMAIL,
+      accountId: "account-1",
+      deviceIdentifier: "device-1",
+      kdf: TEST_KDF,
+      protectedKey: "2.unused|unused|unused",
+      refreshToken: "refresh-1",
+      lastSyncAt: "2026-01-01T00:00:00Z",
+      syncPayload: {
+        profile: { id: "account-1", email: TEST_EMAIL, organizations: [] },
+        ciphers: [encryptedCipher],
+        collections: [],
+      },
+    });
+    const sessionStore = new SessionStore(sessionStorage);
+    await sessionStore.save({
+      accountKey: "https://vault.example.com#account-1",
+      accountId: "account-1",
+      userKey,
+      orgKeys: new Map(),
+      accessToken: "access-1",
+    });
+
+    let sentBody: CipherRecord | null = null;
+    const fetchMock: FetchLike = async (_input, init) => {
+      sentBody = JSON.parse(String(init?.body)) as CipherRecord;
+      return new Response(
+        JSON.stringify({ ...sentBody, id: "cipher-hist", revisionDate: "2026-01-02T00:00:00Z" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const backend = new StandaloneBackend({
+      snapshotStore,
+      sessionStore,
+      settingsStore: new SettingsStore(localStorage),
+      deviceType: DeviceType.ChromeExtension,
+      fetch: fetchMock,
+      now: () => FIXED_NOW_MS,
+    });
+
+    await backend.updateLogin({
+      id: "cipher-hist",
+      name: "History Site",
+      password: "new-password",
+    });
+
+    expect(sentBody).not.toBeNull();
+    const decryptedSent = await decryptCipher({ ...sentBody!, id: "cipher-hist" }, userKey);
+    expect(decryptedSent.login?.passwordRevisionDate).toBe(nowIso);
+    expect(decryptedSent.passwordHistory).toEqual([
+      { password: "current-password", lastUsedDate: nowIso },
+      { password: "old-1", lastUsedDate: "2025-05-01T00:00:00Z" },
+      { password: "old-2", lastUsedDate: "2025-04-01T00:00:00Z" },
+      { password: "old-3", lastUsedDate: "2025-03-01T00:00:00Z" },
+      { password: "old-4", lastUsedDate: "2025-02-01T00:00:00Z" },
+    ]);
+  });
+
+  it("rejects pushed fill messages in content.ts when window.location.href !== expectedUrl", async () => {
+    document.body.innerHTML = `
+      <form>
+        <input id="u" type="text" autocomplete="username" />
+        <input id="p" type="password" autocomplete="current-password" />
+        <input id="cc" type="text" autocomplete="cc-number" />
+        <input id="em" type="email" autocomplete="email" />
+      </form>
+    `;
+
+    let listener:
+      | ((message: unknown, sender: unknown, sendResponse: (res: unknown) => void) => void)
+      | null = null;
+    const prevDefine = (globalThis as Record<string, unknown>).defineContentScript;
+    const prevBrowser = (globalThis as Record<string, unknown>).browser;
+    (globalThis as Record<string, unknown>).defineContentScript = (def: { main: () => void }) => def;
+    (globalThis as Record<string, unknown>).browser = {
+      runtime: {
+        onMessage: {
+          addListener: (fn: typeof listener) => {
+            listener = fn;
+          },
+        },
+        sendMessage: vi.fn(),
+      },
+    };
+
+    try {
+      const mod = await import("../entrypoints/content");
+      (mod.default as unknown as { main: () => void }).main();
+      expect(listener).not.toBeNull();
+
+      const loginResp = vi.fn();
+      listener!(
+        {
+          type: "content/apply-fill",
+          expectedUrl: "https://other.example/login",
+          username: "alice",
+          password: "secret",
+        },
+        {},
+        loginResp,
+      );
+      expect(loginResp).toHaveBeenCalledWith({ filled: false });
+      expect((document.getElementById("u") as HTMLInputElement).value).toBe("");
+      expect((document.getElementById("p") as HTMLInputElement).value).toBe("");
+
+      const cardResp = vi.fn();
+      listener!(
+        {
+          type: "content/apply-card-fill",
+          expectedUrl: "https://other.example/checkout",
+          card: { number: "4111111111111111" },
+        },
+        {},
+        cardResp,
+      );
+      expect(cardResp).toHaveBeenCalledWith({ filled: false, filledCount: 0 });
+      expect((document.getElementById("cc") as HTMLInputElement).value).toBe("");
+
+      const idResp = vi.fn();
+      listener!(
+        {
+          type: "content/apply-identity-fill",
+          expectedUrl: "https://other.example/profile",
+          identity: { email: "alice@example.com" },
+        },
+        {},
+        idResp,
+      );
+      expect(idResp).toHaveBeenCalledWith({ filled: false, filledCount: 0 });
+      expect((document.getElementById("em") as HTMLInputElement).value).toBe("");
+    } finally {
+      (globalThis as Record<string, unknown>).defineContentScript = prevDefine;
+      (globalThis as Record<string, unknown>).browser = prevBrowser;
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("leaves no stored session if initial cache build fails during login", async () => {
+    const localStorage = createStorageAdapter();
+    const sessionStorage = createStorageAdapter();
+    const masterKey = await deriveMasterKey(TEST_PASSWORD, TEST_EMAIL, TEST_KDF);
+    const stretched = await stretchMasterKey(masterKey);
+    const userKey = generateSymmetricKey();
+    const protectedKey = formatEncString(await encryptBytes(symmetricKeyToBytes(userKey), stretched));
+
+    const fetchMock: FetchLike = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/identity/accounts/prelogin")) {
+        return new Response(
+          JSON.stringify({ kdf: TEST_KDF.type, kdfIterations: TEST_KDF.iterations }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/identity/connect/token")) {
+        return new Response(
+          JSON.stringify({
+            access_token: "access-1",
+            refresh_token: "refresh-1",
+            token_type: "Bearer",
+            expires_in: 3600,
+            Key: protectedKey,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/sync")) {
+        return new Response(
+          JSON.stringify({
+            profile: { id: "account-bad", email: TEST_EMAIL, organizations: [] },
+            ciphers: [
+              {
+                id: "corrupt-cipher",
+                type: CipherType.Login,
+                name: "2.invalid-enc-string",
+              },
+            ],
+            collections: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const backend = new StandaloneBackend({
+      snapshotStore: new SnapshotStore(localStorage),
+      sessionStore: new SessionStore(sessionStorage),
+      settingsStore: new SettingsStore(localStorage),
+      deviceType: DeviceType.ChromeExtension,
+      fetch: fetchMock,
+    });
+
+    await expect(
+      backend.login({
+        server: "https://vault.example.com",
+        email: TEST_EMAIL,
+        masterPassword: TEST_PASSWORD,
+      }),
+    ).rejects.toThrow();
+
+    expect(sessionStorage.data.size).toBe(0);
+    expect((await backend.getStatus()).state).toBe("locked");
   });
 });

@@ -191,7 +191,7 @@ describe("SettingsStore and auto-lock helpers", () => {
     expect(shouldLockOnIdleState("idle", lockEnabled)).toBe(false);
     expect(shouldLockOnIdleState("active", lockEnabled)).toBe(false);
 
-    expect(shouldLockOnIdleState("locked", lockNever)).toBe(false);
+    expect(shouldLockOnIdleState("locked", lockNever)).toBe(true);
     expect(shouldLockOnIdleState("idle", lockNever)).toBe(false);
 
     expect(shouldLockOnIdleState("locked", lockDisabled)).toBe(false);

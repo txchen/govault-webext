@@ -16,16 +16,16 @@ GoVault WebExtension is a clean-room, MIT-licensed browser extension for Chrome 
 
 ## Quick Start
 
-Install dependencies with `pnpm`:
+Install dependencies with `npm`:
 
 ```bash
-pnpm install
+npm install
 ```
 
 ### Build for Chrome / Chromium
 
 ```bash
-pnpm build
+npm run build
 ```
 
 Load the unpacked extension in Chrome, Brave, Arc, or Edge:
@@ -37,31 +37,33 @@ Load the unpacked extension in Chrome, Brave, Arc, or Edge:
 ### Build for Firefox
 
 ```bash
-pnpm build:firefox
+npm run build:firefox
 ```
 
 Load the temporary extension in Firefox:
 
 1. Open `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on...**.
+2. Click **Load Temporary Add-on...`.
 3. Select `.output/firefox-mv3/manifest.json`.
 
 ### Development Mode
 
 ```bash
-pnpm dev            # Chrome MV3 with hot reload
-pnpm dev:firefox    # Firefox MV3 with hot reload
+npm run dev            # Chrome MV3 with hot reload
+npm run dev:firefox    # Firefox MV3 with hot reload
 ```
+
+Desktop Native Bridge pairing with unpacked Chromium builds uses `npm run dev` (native host `dev.txchen.govault.dev` and `GOVAULT_DEV_CHROMIUM_EXTENSION_ID`) until a production Chrome Web Store extension ID is registered.
 
 ## Verification
 
 Run the standard checks from the repository root:
 
 ```bash
-pnpm typecheck      # TypeScript type check
-pnpm test           # Vitest unit and component tests
-pnpm build          # Chrome MV3 production build
-pnpm build:firefox  # Firefox MV3 production build
+npm run typecheck      # TypeScript type check
+npm test               # Vitest unit and component tests
+npm run build          # Chrome MV3 production build
+npm run build:firefox  # Firefox MV3 production build
 ```
 
 ## License and Trademarks

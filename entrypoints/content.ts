@@ -12,17 +12,20 @@ import type { SavePromptMetadata } from "../src/core/messaging/pending-save";
 
 interface ApplyFillPayload {
   type: "content/apply-fill";
+  expectedUrl: string;
   username: string;
   password: string;
 }
 
 interface ApplyCardFillPayload {
   type: "content/apply-card-fill";
+  expectedUrl: string;
   card: CipherCard;
 }
 
 interface ApplyIdentityFillPayload {
   type: "content/apply-identity-fill";
+  expectedUrl: string;
   identity: CipherIdentity;
 }
 
@@ -37,6 +40,7 @@ function isApplyFillMessage(message: unknown): message is ApplyFillPayload {
     typeof m === "object" &&
     m !== null &&
     m.type === "content/apply-fill" &&
+    typeof m.expectedUrl === "string" &&
     typeof m.username === "string" &&
     typeof m.password === "string"
   );
@@ -48,6 +52,7 @@ function isApplyCardFillMessage(message: unknown): message is ApplyCardFillPaylo
     typeof m === "object" &&
     m !== null &&
     m.type === "content/apply-card-fill" &&
+    typeof m.expectedUrl === "string" &&
     typeof m.card === "object" &&
     m.card !== null
   );
@@ -59,6 +64,7 @@ function isApplyIdentityFillMessage(message: unknown): message is ApplyIdentityF
     typeof m === "object" &&
     m !== null &&
     m.type === "content/apply-identity-fill" &&
+    typeof m.expectedUrl === "string" &&
     typeof m.identity === "object" &&
     m.identity !== null
   );
@@ -115,16 +121,28 @@ export default defineContentScript({
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (isApplyFillMessage(message)) {
         inlineController.dismiss();
+        if (window.location.href !== message.expectedUrl) {
+          sendResponse({ filled: false });
+          return;
+        }
         sendResponse(applyLoginFill(document, message));
         return;
       }
       if (isApplyCardFillMessage(message)) {
         inlineController.dismiss();
+        if (window.location.href !== message.expectedUrl) {
+          sendResponse({ filled: false, filledCount: 0 });
+          return;
+        }
         sendResponse(applyCardFill(document, message.card));
         return;
       }
       if (isApplyIdentityFillMessage(message)) {
         inlineController.dismiss();
+        if (window.location.href !== message.expectedUrl) {
+          sendResponse({ filled: false, filledCount: 0 });
+          return;
+        }
         sendResponse(applyIdentityFill(document, message.identity));
         return;
       }

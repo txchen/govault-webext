@@ -14,8 +14,7 @@ import {
   Unlink,
   X,
 } from "lucide-vue-next";
-import { Separator, SwitchRoot, SwitchThumb } from "reka-ui";
-import { generatePairingCode } from "../../src/core/backend/native-bridge";
+import { generatePairingCode } from "../../src/core/backend/pairing-code";
 import {
   MAX_ACCOUNTS,
   type BackendMode,
@@ -25,6 +24,7 @@ import { normalizeBlockedDomain } from "../../src/core/session/blocked-domains";
 import type { AutoLockTimeout, UserSettings } from "../../src/core/session/session";
 import type { UriMatchMode } from "../../src/core/uri/match";
 import BrandEmblem from "../../src/ui/BrandEmblem.vue";
+import ToggleSwitch from "../../src/ui/ToggleSwitch.vue";
 import {
   formatServerHost,
   hasNativeMessagingPermission,
@@ -425,7 +425,7 @@ onUnmounted(() => {
               Connection Mode
             </h2>
           </div>
-          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+          <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
           <div class="grid grid-cols-2 gap-2.5 p-3">
             <button
               type="button"
@@ -525,7 +525,7 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+          <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
           <div class="flex flex-wrap items-center gap-2 bg-[var(--gv-panel)] px-4 py-2.5">
             <button
               v-if="status?.state === 'signed_out'"
@@ -603,7 +603,7 @@ onUnmounted(() => {
 
           <template v-if="status && status.state !== 'signed_out'">
             <template v-if="status.state === 'unlocked' || accounts.length === 0">
-              <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+              <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
               <div class="flex flex-wrap items-center gap-2 bg-[var(--gv-panel)] px-4 py-2.5">
                 <button
                   v-if="status.state === 'unlocked'"
@@ -637,7 +637,7 @@ onUnmounted(() => {
             </template>
 
             <template v-if="accounts.length > 0">
-              <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+              <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
               <ul class="divide-y divide-[var(--gv-line-soft)]">
                 <li
                   v-for="account in accounts"
@@ -692,7 +692,7 @@ onUnmounted(() => {
               Security &amp; Auto-lock
             </h2>
           </div>
-          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+          <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
           <div class="flex items-center justify-between gap-4 px-4 py-3">
             <div>
@@ -700,7 +700,7 @@ onUnmounted(() => {
                 Auto-lock timeout
               </label>
               <p class="text-xs text-[var(--gv-fg2)]">
-                Lock the vault after a period of inactivity.
+                Lock vault after time since unlock.
               </p>
             </div>
             <select
@@ -715,7 +715,7 @@ onUnmounted(() => {
             </select>
           </div>
 
-          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+          <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
           <div class="flex items-center justify-between gap-4 px-4 py-3">
             <div>
@@ -726,16 +726,11 @@ onUnmounted(() => {
                 Lock the vault immediately when your computer locks.
               </p>
             </div>
-            <SwitchRoot
+            <ToggleSwitch
               :model-value="settings.lockOnIdle"
               aria-label="Lock on OS screen lock"
-              class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors data-[state=checked]:bg-[var(--gv-accent)] data-[state=unchecked]:bg-[var(--gv-fill-strong)]"
               @update:model-value="(val) => updateSetting({ lockOnIdle: val })"
-            >
-              <SwitchThumb
-                class="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-[18px]"
-              />
-            </SwitchRoot>
+            />
           </div>
         </section>
 
@@ -747,7 +742,7 @@ onUnmounted(() => {
               Autofill &amp; Clipboard
             </h2>
           </div>
-          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+          <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
           <div class="flex items-center justify-between gap-4 px-4 py-3">
             <div>
@@ -758,20 +753,15 @@ onUnmounted(() => {
                 Show a GoVault button inside login fields to pick saved logins.
               </p>
             </div>
-            <SwitchRoot
+            <ToggleSwitch
               :model-value="settings.inlineAutofillEnabled"
               aria-label="Show inline autofill icon"
-              class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors data-[state=checked]:bg-[var(--gv-accent)] data-[state=unchecked]:bg-[var(--gv-fill-strong)]"
               @update:model-value="(val) => updateSetting({ inlineAutofillEnabled: val })"
-            >
-              <SwitchThumb
-                class="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-[18px]"
-              />
-            </SwitchRoot>
+            />
           </div>
 
           <template v-if="!isNativeBridge">
-            <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+            <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
             <div class="flex items-center justify-between gap-4 px-4 py-3">
               <div>
@@ -782,19 +772,14 @@ onUnmounted(() => {
                   Offer to save new or changed passwords after signing in.
                 </p>
               </div>
-              <SwitchRoot
-                :model-value="settings.savePromptEnabled"
-                aria-label="Prompt to save or update logins"
-                class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors data-[state=checked]:bg-[var(--gv-accent)] data-[state=unchecked]:bg-[var(--gv-fill-strong)]"
-                @update:model-value="(val) => updateSetting({ savePromptEnabled: val })"
-              >
-                <SwitchThumb
-                  class="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-[18px]"
-                />
-              </SwitchRoot>
+              <ToggleSwitch
+              :model-value="settings.savePromptEnabled"
+              aria-label="Prompt to save or update logins"
+              @update:model-value="(val) => updateSetting({ savePromptEnabled: val })"
+            />
             </div>
 
-            <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+            <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
             <div class="flex items-center justify-between gap-4 px-4 py-3">
               <div>
@@ -805,19 +790,14 @@ onUnmounted(() => {
                   Save and sign in with passkeys in GoVault. Falls back to browser or device passkeys when unavailable.
                 </p>
               </div>
-              <SwitchRoot
-                :model-value="settings.passkeysEnabled"
-                aria-label="Use GoVault for passkeys"
-                class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors data-[state=checked]:bg-[var(--gv-accent)] data-[state=unchecked]:bg-[var(--gv-fill-strong)]"
-                @update:model-value="(val) => updateSetting({ passkeysEnabled: val })"
-              >
-                <SwitchThumb
-                  class="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-[18px]"
-                />
-              </SwitchRoot>
+              <ToggleSwitch
+              :model-value="settings.passkeysEnabled"
+              aria-label="Use GoVault for passkeys"
+              @update:model-value="(val) => updateSetting({ passkeysEnabled: val })"
+            />
             </div>
 
-            <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+            <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
             <div class="flex items-center justify-between gap-4 px-4 py-3">
               <div>
@@ -841,7 +821,7 @@ onUnmounted(() => {
             </div>
           </template>
 
-          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+          <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
           <div class="flex items-center justify-between gap-4 px-4 py-3">
             <div>
@@ -852,19 +832,14 @@ onUnmounted(() => {
                 Copy the verification code to your clipboard when filling a login.
               </p>
             </div>
-            <SwitchRoot
+            <ToggleSwitch
               :model-value="settings.copyTotpOnAutofill"
               aria-label="Copy TOTP automatically after autofill"
-              class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors data-[state=checked]:bg-[var(--gv-accent)] data-[state=unchecked]:bg-[var(--gv-fill-strong)]"
               @update:model-value="(val) => updateSetting({ copyTotpOnAutofill: val })"
-            >
-              <SwitchThumb
-                class="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-[18px]"
-              />
-            </SwitchRoot>
+            />
           </div>
 
-          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+          <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
           <div class="flex items-center justify-between gap-4 px-4 py-3">
             <div>
@@ -887,7 +862,7 @@ onUnmounted(() => {
             </select>
           </div>
 
-          <Separator class="h-px w-full bg-[var(--gv-line-soft)]" />
+          <div role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
           <div class="px-4 py-3">
             <label for="opt-blocked-domain" class="block text-[13px] font-medium text-[var(--gv-fg)]">

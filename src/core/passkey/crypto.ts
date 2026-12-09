@@ -16,13 +16,12 @@ import type {
 export const COSE_ALG_ES256 = -7;
 
 const FLAG_UP = 0x01;
-const FLAG_UV = 0x04;
 const FLAG_BE = 0x08;
 const FLAG_BS = 0x10;
 const FLAG_AT = 0x40;
 
-export const AUTH_DATA_FLAGS_CREATE = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS | FLAG_AT;
-export const AUTH_DATA_FLAGS_GET = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS;
+export const AUTH_DATA_FLAGS_CREATE = FLAG_UP | FLAG_BE | FLAG_BS | FLAG_AT;
+export const AUTH_DATA_FLAGS_GET = FLAG_UP | FLAG_BE | FLAG_BS;
 
 const ZERO_AAGUID = new Uint8Array(16);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

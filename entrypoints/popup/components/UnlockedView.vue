@@ -202,6 +202,7 @@ async function fillFromDetail(cipher: CipherDetail) {
         type: "vault/fill-card",
         tabId: activeTab.value.id,
         id: cipher.id,
+        expectedUrl: activeTab.value.url,
       });
       if (!result.filled) {
         showBanner("error", "No card fields found on this page.");
@@ -219,6 +220,7 @@ async function fillFromDetail(cipher: CipherDetail) {
         type: "vault/fill-identity",
         tabId: activeTab.value.id,
         id: cipher.id,
+        expectedUrl: activeTab.value.url,
       });
       if (!result.filled) {
         showBanner("error", "No identity fields found on this page.");

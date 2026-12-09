@@ -487,24 +487,75 @@ describe("card and identity autofill", () => {
     expect(idDetail.identity?.postalCode).toBe("98101");
 
     const cardFill = await router(
-      { type: "vault/fill-card", tabId: 7, id: "card-1" },
+      {
+        type: "vault/fill-card",
+        tabId: 7,
+        id: "card-1",
+        expectedUrl: "https://shop.example.com/checkout",
+      },
       { id: RUNTIME_ID },
     );
     expect(cardFill).toEqual({ ok: true, data: { filled: true, filledCount: 4 } });
     expect(sendMessage).toHaveBeenLastCalledWith(
       7,
-      expect.objectContaining({ type: "content/apply-card-fill", card: cardDetail.card }),
+      expect.objectContaining({
+        type: "content/apply-card-fill",
+        expectedUrl: "https://shop.example.com/checkout",
+        card: cardDetail.card,
+      }),
       { frameId: 0 },
     );
 
     const idFill = await router(
-      { type: "vault/fill-identity", tabId: 7, id: "identity-1" },
+      {
+        type: "vault/fill-identity",
+        tabId: 7,
+        id: "identity-1",
+        expectedUrl: "https://shop.example.com/checkout",
+      },
       { id: RUNTIME_ID },
     );
     expect(idFill).toEqual({ ok: true, data: { filled: true, filledCount: 4 } });
 
+    sendMessage.mockClear();
+    const mismatchCard = await router(
+      {
+        type: "vault/fill-card",
+        tabId: 7,
+        id: "card-1",
+        expectedUrl: "https://other.example.com/checkout",
+      },
+      { id: RUNTIME_ID },
+    );
+    expect(mismatchCard.ok).toBe(false);
+    if (!mismatchCard.ok) {
+      expect(mismatchCard.error.code).toBe("ORIGIN_MISMATCH");
+    }
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    const mismatchId = await router(
+      {
+        type: "vault/fill-identity",
+        tabId: 7,
+        id: "identity-1",
+        expectedUrl: "https://other.example.com/checkout",
+      },
+      { id: RUNTIME_ID },
+    );
+    expect(mismatchId.ok).toBe(false);
+    if (!mismatchId.ok) {
+      expect(mismatchId.error.code).toBe("ORIGIN_MISMATCH");
+    }
+    expect(sendMessage).not.toHaveBeenCalled();
+
     const subframeCard = await router(
-      { type: "vault/fill-card", tabId: 7, id: "card-1", frameId: 2 },
+      {
+        type: "vault/fill-card",
+        tabId: 7,
+        id: "card-1",
+        expectedUrl: "https://shop.example.com/checkout",
+        frameId: 2,
+      },
       { id: RUNTIME_ID },
     );
     expect(subframeCard.ok).toBe(false);
@@ -513,7 +564,12 @@ describe("card and identity autofill", () => {
     }
 
     const contentCard = await router(
-      { type: "vault/fill-card", tabId: 7, id: "card-1" },
+      {
+        type: "vault/fill-card",
+        tabId: 7,
+        id: "card-1",
+        expectedUrl: "https://shop.example.com/checkout",
+      },
       { id: RUNTIME_ID, tab: { id: 7, url: "https://shop.example.com" }, url: "https://shop.example.com", frameId: 0 },
     );
     expect(contentCard.ok).toBe(false);

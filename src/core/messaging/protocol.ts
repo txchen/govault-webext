@@ -72,8 +72,8 @@ export type PrivilegedRequest =
   | { type: "vault/update-login"; input: UpdateLoginInput }
   | { type: "vault/delete-cipher"; id: string }
   | { type: "vault/fill-tab"; tabId: number; id: string; revision: string; frameId?: number }
-  | { type: "vault/fill-card"; tabId: number; id: string; frameId?: number }
-  | { type: "vault/fill-identity"; tabId: number; id: string; frameId?: number }
+  | { type: "vault/fill-card"; tabId: number; id: string; expectedUrl: string; frameId?: number }
+  | { type: "vault/fill-identity"; tabId: number; id: string; expectedUrl: string; frameId?: number }
   | { type: "settings/get" }
   | { type: "settings/update"; patch: Partial<UserSettings> }
   | { type: "clipboard/schedule-clear" }
@@ -96,17 +96,20 @@ export type RuntimeRequest = PrivilegedRequest | ContentRequest;
 
 export interface ApplyFillMessage {
   type: "content/apply-fill";
+  expectedUrl: string;
   username: string;
   password: string;
 }
 
 export interface ApplyCardFillMessage {
   type: "content/apply-card-fill";
+  expectedUrl: string;
   card: CipherCard;
 }
 
 export interface ApplyIdentityFillMessage {
   type: "content/apply-identity-fill";
+  expectedUrl: string;
   identity: CipherIdentity;
 }
 
@@ -517,6 +520,7 @@ export function createMessageRouter(
           const secret = await active.getLoginSecret(selection);
           const fillMessage: ApplyFillMessage = {
             type: "content/apply-fill",
+            expectedUrl: tab.url,
             username: secret.username,
             password: secret.password,
           };
@@ -561,9 +565,15 @@ export function createMessageRouter(
               "Only top-level frames can be filled via vault/fill-card.",
             );
           }
+          if (typeof req.expectedUrl !== "string" || !req.expectedUrl) {
+            return errorResponse("INVALID_URL", "Expected URL is required.");
+          }
           const tab = await tabs.get(req.tabId);
           if (!tab.url) {
             return errorResponse("INVALID_URL", "Target tab has no URL.");
+          }
+          if (tab.url !== req.expectedUrl) {
+            return errorResponse("ORIGIN_MISMATCH", "Target tab URL has changed.");
           }
           const standalone = await getStandalone();
           const cipher = await standalone.getCipher(req.id);
@@ -572,6 +582,7 @@ export function createMessageRouter(
           }
           const fillMessage: ApplyCardFillMessage = {
             type: "content/apply-card-fill",
+            expectedUrl: req.expectedUrl,
             card: cipher.card,
           };
           const fillResponse = await tabs.sendMessage(req.tabId, fillMessage, { frameId: 0 });
@@ -599,9 +610,15 @@ export function createMessageRouter(
               "Only top-level frames can be filled via vault/fill-identity.",
             );
           }
+          if (typeof req.expectedUrl !== "string" || !req.expectedUrl) {
+            return errorResponse("INVALID_URL", "Expected URL is required.");
+          }
           const tab = await tabs.get(req.tabId);
           if (!tab.url) {
             return errorResponse("INVALID_URL", "Target tab has no URL.");
+          }
+          if (tab.url !== req.expectedUrl) {
+            return errorResponse("ORIGIN_MISMATCH", "Target tab URL has changed.");
           }
           const standalone = await getStandalone();
           const cipher = await standalone.getCipher(req.id);
@@ -610,6 +627,7 @@ export function createMessageRouter(
           }
           const fillMessage: ApplyIdentityFillMessage = {
             type: "content/apply-identity-fill",
+            expectedUrl: req.expectedUrl,
             identity: cipher.identity,
           };
           const fillResponse = await tabs.sendMessage(req.tabId, fillMessage, { frameId: 0 });
@@ -818,6 +836,13 @@ export function createMessageRouter(
           try {
             const standalone = await getStandalone();
             if (entry.prompt.mode === "update") {
+              const target = await standalone.getCipher(entry.cipherId!);
+              if (target.reprompt) {
+                throw new BackendError(
+                  "REPROMPT_REQUIRED",
+                  "Master password reprompt is required to update this item.",
+                );
+              }
               await standalone.updateLogin({
                 id: entry.cipherId!,
                 name: entry.prompt.itemName,

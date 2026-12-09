@@ -99,7 +99,10 @@ export default defineBackground(() => {
     localStorage,
     deviceType,
     alarms,
-    onLock: () => pendingSaves.clearAll(),
+    onLock: () => {
+      pendingSaves.clearAll();
+      void notifyStateChange().catch(() => {});
+    },
   });
 
   const nativeBridge = new NativeBridgeBackend({
@@ -186,6 +189,7 @@ export default defineBackground(() => {
     const secret = await backendManager.getLoginSecret(selection);
     const fillMessage: ApplyFillMessage = {
       type: "content/apply-fill",
+      expectedUrl: url,
       username: secret.username,
       password: secret.password,
     };

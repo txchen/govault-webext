@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { Eye, EyeOff, Loader2, LogOut, Unlock } from "lucide-vue-next";
-import { Separator } from "reka-ui";
 import type { BackendStatus } from "../../../src/core/backend/types";
 import BrandEmblem from "../../../src/ui/BrandEmblem.vue";
 import { formatServerHost, sendRequest } from "../../../src/ui/runtime";
@@ -91,7 +90,7 @@ async function signOut() {
       />
     </div>
 
-    <Separator class="my-3 h-px w-full bg-[var(--gv-line)]" />
+    <div role="separator" class="my-3 h-px w-full bg-[var(--gv-line)]" />
 
     <div
       v-if="errorMessage"

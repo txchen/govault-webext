@@ -3,6 +3,7 @@ import type { SavePromptMetadata } from "../core/messaging/pending-save";
 const HOST_TAG = "govault-save-host";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SAVED_HIDE_DELAY_MS = 1600;
+const PROMPT_AUTO_DISMISS_MS = 25_000;
 const HOST_STYLE =
   "all:initial!important;position:fixed!important;top:0!important;left:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;";
 
@@ -84,6 +85,7 @@ export function createSaveToastView(
   let errorEl: HTMLDivElement | null = null;
   let currentPrompt: SavePromptMetadata | null = null;
   let hideTimer: number | null = null;
+  let deadlineAt: number | null = null;
   let keyListenerAttached = false;
 
   const make = <K extends keyof HTMLElementTagNameMap>(
@@ -108,6 +110,29 @@ export function createSaveToastView(
       win.clearTimeout(hideTimer);
       hideTimer = null;
     }
+  }
+
+  function scheduleAutoDismiss(): void {
+    clearHideTimer();
+    if (deadlineAt === null) {
+      return;
+    }
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0) {
+      const active = currentPrompt;
+      hide();
+      if (active) {
+        callbacks.onDismiss(active);
+      }
+      return;
+    }
+    hideTimer = win.setTimeout(() => {
+      const active = currentPrompt;
+      hide();
+      if (active) {
+        callbacks.onDismiss(active);
+      }
+    }, remaining);
   }
 
   function onKeyDown(event: KeyboardEvent): void {
@@ -177,6 +202,7 @@ export function createSaveToastView(
     primaryBtn = null;
     errorEl = null;
     currentPrompt = null;
+    deadlineAt = null;
   }
 
   return {
@@ -237,11 +263,17 @@ export function createSaveToastView(
       actions.append(dismissBtn, confirmBtn);
       c.append(header, body, actions);
       primaryBtn = confirmBtn;
+
+      deadlineAt = Date.now() + PROMPT_AUTO_DISMISS_MS;
+      scheduleAutoDismiss();
     },
 
     setSaving(saving) {
       if (!primaryBtn) {
         return;
+      }
+      if (saving) {
+        clearHideTimer();
       }
       primaryBtn.disabled = saving;
       if (currentPrompt) {
@@ -274,6 +306,7 @@ export function createSaveToastView(
       } else {
         errorEl.textContent = message;
       }
+      scheduleAutoDismiss();
     },
 
     showSaved(itemName) {
@@ -281,6 +314,7 @@ export function createSaveToastView(
         return;
       }
       clearHideTimer();
+      deadlineAt = null;
       currentPrompt = null;
       primaryBtn = null;
       errorEl = null;

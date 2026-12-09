@@ -17,15 +17,15 @@ Phase 1 delivers a working, secure Standalone extension with login, sync, offlin
 
 ### Stack
 
-- **Package manager**: `pnpm`
+- **Package manager**: `npm`
 - **Extension framework**: WXT (builds Chrome MV3 and Firefox MV3 from one codebase)
 - **UI framework**: Vue 3 with `<script setup lang="ts">` and strict TypeScript
-- **UI primitives and styling**: Reka UI (copy-owned components in `src/components/ui/` following the `shadcn-vue` pattern), Tailwind CSS, and `lucide-vue-next`
+- **UI primitives and styling**: Lightweight accessible HTML/Vue components, Tailwind CSS, and `lucide-vue-next`
 - **Testing**: Vitest and `@vue/test-utils`
 
 ### Separation Rule
 
-All business logic lives in pure TypeScript modules under `src/core/` and `src/autofill/`. These modules must never import Vue, Reka UI, or popup/options UI code. UI entrypoints remain thin views over typed messages to the background script.
+All business logic lives in pure TypeScript modules under `src/core/` and `src/autofill/`. These modules must never import Vue or popup/options UI code. UI entrypoints remain thin views over typed messages to the background script.
 
 ### Planned Repository Layout
 
@@ -34,7 +34,7 @@ govault-webext/
   AGENTS.md
   LICENSE                         # MIT
   package.json
-  pnpm-lock.yaml
+  package-lock.json
   tsconfig.json
   wxt.config.ts                   # Chrome MV3 + Firefox MV3 manifest and build config
   vitest.config.ts
@@ -351,16 +351,16 @@ Align URI matching with `govault/internal/vaultcore/uri` and Bitwarden match rul
 ### Stage 2: Project Scaffold (Next)
 
 **Scope**
-- Initialize `pnpm` project with WXT, Vue 3, strict TypeScript, Tailwind CSS, Reka UI (`shadcn-vue` base components), `lucide-vue-next`, Vitest, and `@vue/test-utils`.
+- Initialize `npm` project with WXT, Vue 3, strict TypeScript, Tailwind CSS, `lucide-vue-next`, Vitest, and `@vue/test-utils`.
 - Configure `wxt.config.ts` with Chrome MV3 and Firefox MV3 targets, Gecko production/dev IDs, manifest permissions, `optional_permissions: ["nativeMessaging"]`, keyboard commands, and `wasm-unsafe-eval` CSP.
 - Add MIT `LICENSE` and `.gitignore`.
 - Create minimal entrypoints (`background.ts`, `content.ts`, `popup/`, `options/`) and a fast Vitest smoke test.
 
 **Acceptance Criteria**
-- [ ] `pnpm typecheck` passes with zero errors.
-- [ ] `pnpm test` passes cleanly.
-- [ ] `pnpm build` produces a valid Chrome MV3 bundle with expected manifest permissions, commands, and CSP.
-- [ ] `pnpm build:firefox` produces a valid Firefox MV3 bundle with `browser@govault.txchen.dev` (and `dev:firefox` uses `browser-dev@govault.txchen.dev`).
+- [ ] `npm run typecheck` passes with zero errors.
+- [ ] `npm test` passes cleanly.
+- [ ] `npm run build` produces a valid Chrome MV3 bundle with expected manifest permissions, commands, and CSP.
+- [ ] `npm run build:firefox` produces a valid Firefox MV3 bundle with `browser@govault.txchen.dev` (and `dev:firefox` uses `browser-dev@govault.txchen.dev`).
 
 ---
 
@@ -371,7 +371,7 @@ Align URI matching with `govault/internal/vaultcore/uri` and Bitwarden match rul
 - Implement `src/core/totp/` (RFC 6238 and Steam Guard).
 
 **Acceptance Criteria**
-- [ ] All verified test vectors from `govault/docs/vaultcore-spec.md` (Vectors 1–9, including MAC tamper negatives and legacy Type 0 unwrap) pass under `pnpm test`.
+- [ ] All verified test vectors from `govault/docs/vaultcore-spec.md` (Vectors 1–9, including MAC tamper negatives and legacy Type 0 unwrap) pass under `npm test`.
 - [ ] RSA-OAEP org key unwrap and per-cipher `cipher.key` decryption pass unit tests.
 - [ ] `src/core/crypto/` and `src/core/totp/` contain zero Vue or DOM imports.
 
@@ -407,14 +407,14 @@ Align URI matching with `govault/internal/vaultcore/uri` and Bitwarden match rul
 ### Phase 1 — Slice 4: Popup UI, Basic Autofill, Shortcuts, and Context Menu
 
 **Scope**
-- Build thin Vue 3 + Reka UI Popup: server selector (US/EU/Self-hosted), login + 2FA + new-device OTP, unlock screen, current-tab matches, instant search, item detail view, copy username/password/TOTP (with live countdown), manual sync, and lock.
+- Build thin Vue 3 Popup: server selector (US/EU/Self-hosted), login + 2FA + new-device OTP, unlock screen, current-tab matches, instant search, item detail view, copy username/password/TOTP (with live countdown), manual sync, and lock.
 - Build minimal Options page: lock timeout, idle lock toggle, default URI match mode, copy TOTP on autofill toggle, and account sign-out.
 - Implement `src/autofill/` and `entrypoints/content.ts`: login form/field scoring, safe value injection with `input`/`change` events, `autofill_login` shortcut fill, right-click context menu fill, and toolbar badge count for current tab matches.
 
 **Acceptance Criteria**
 - [ ] Unit tests cover form/field detection and credential injection without requiring a live browser.
 - [ ] Manual smoke test passes in Chrome MV3 and Firefox MV3 against Vaultwarden and a free Bitwarden Cloud account (including TOTP generation/copy, user-bound `autofill_login` shortcut autofill, context menu autofill, offline unlock, and auto-lock).
-- [ ] `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm build:firefox` all pass.
+- [ ] `npm run typecheck`, `npm test`, `npm run build`, and `npm run build:firefox` all pass.
 
 ---
 

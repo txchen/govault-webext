@@ -142,7 +142,7 @@ For both WebAuthn maps below, RFC 8949 §4.2.1 bytewise order matches CTAP2 cano
 | Offset | Length | Field | Value |
 | --- | --- | --- | --- |
 | `0` | 32 | `rpIdHash` | `SHA-256(utf8(rpId))` |
-| `32` | 1 | `flags` | `create`: `0x5d` (`UP=1, UV=1, BE=1, BS=1, AT=1, ED=0`). `get`: `0x1d` (`UP=1, UV=1, BE=1, BS=1, AT=0, ED=0`). |
+| `32` | 1 | `flags` | `create`: `0x59` (`UP=1, UV=0, BE=1, BS=1, AT=1, ED=0`). `get`: `0x19` (`UP=1, UV=0, BE=1, BS=1, AT=0, ED=0`). |
 | `33` | 4 | `signCount` | Big-endian `uint32` (`0` for synced passkeys). |
 | `37` *(create only)* | 16 | `aaguid` | All-zero 16 bytes (`00000000-0000-0000-0000-000000000000`). Universally accepted with `fmt: "none"` and requires no FIDO MDS entry. |
 | `53` *(create only)* | 2 | `credentialIdLength` | Big-endian `uint16` (`16` for UUIDv4 credential ID). |
@@ -315,6 +315,8 @@ GoVault falls back cleanly to native `origCreate` / `origGet` without showing a 
 | `mediation === "conditional"` | `MAIN` | Immediate native pass-through |
 | `create()` without `ES256` (`-7`) in non-empty `pubKeyCredParams` | `MAIN` + Background | Native fallback |
 | `create()` with `authenticatorAttachment === "cross-platform"` | `MAIN` | Native fallback |
+| `userVerification === "required"` (`create` or `get`) | `MAIN` + Background | Native fallback |
+| `extensions.prf` or `extensions.largeBlob` present | `MAIN` | Native fallback |
 | Bridge handshake timeout (> 500 ms without `ack`) | `MAIN` | Native fallback |
 | `passkeysEnabled === false` | Background | Native fallback |
 | Page domain matches `blockedDomains` | Background | Native fallback |
@@ -471,7 +473,7 @@ Keep tests fast, deterministic, and behavior-focused under Vitest:
    - Implement the ultra-light `MAIN` wrapper, the nonce+ack `window.postMessage` bridge, and the lazy closed Shadow DOM chooser/save modal.
 6. **Tests and build checks**:
    - Add unit and DOM tests listed in Section 6.
-   - Verify `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm build:firefox`, and check output sizes of `passkey-main.js`, `passkey-bridge.js`, and `content.js` for both Chrome MV3 and Firefox MV3.
+   - Verify `npm run typecheck`, `npm test`, `npm run build`, and `npm run build:firefox`, and check output sizes of `passkey-main.js`, `passkey-bridge.js`, and `content.js` for both Chrome MV3 and Firefox MV3.
 
 ### Acceptance Criteria
 
@@ -482,4 +484,4 @@ Keep tests fast, deterministic, and behavior-focused under Vitest:
 - [ ] **Clean native fallback**: Requests fall back seamlessly to the browser/OS authenticator when `passkeysEnabled === false`, domain is blocked, vault is locked/signed out or in Native Bridge mode, `mediation === "conditional"`, `excludeCredentials` matches, `allowCredentials` has no match, algorithm is non-ES256, handshake times out, or the user clicks `"Use browser/device passkey"`.
 - [ ] **Settings toggle**: Options page includes `"Use GoVault for passkeys"` (`passkeysEnabled`, default `true`), and turning it off immediately disables interception.
 - [ ] **Zero idle work and bundle budget**: Zero new npm dependencies, zero `MutationObserver` watches, zero idle loops, and built `passkey-main.js` stays **<= 4 kB minified** in both Chrome MV3 and Firefox MV3 builds.
-- [ ] **Quality checks**: `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm build:firefox` all pass cleanly.
+- [ ] **Quality checks**: `npm run typecheck`, `npm test`, `npm run build`, and `npm run build:firefox` all pass cleanly.

@@ -47,19 +47,19 @@ GoVault WebExtension is a clean-room, MIT-licensed, cross-browser password manag
 
 ## Tech Stack
 
-- Package manager: `pnpm`
+- Package manager: `npm`
 - Extension framework: WXT (Chrome MV3 and Firefox MV3)
-- UI: Vue 3 (`<script setup lang="ts">`), TypeScript, Reka UI (`shadcn-vue` pattern), Tailwind CSS, `lucide-vue-next`
+- UI: Vue 3 (`<script setup lang="ts">`), TypeScript, Tailwind CSS, `lucide-vue-next`
 - Testing: Vitest and `@vue/test-utils`
 
 ## Standard Commands
 
 ```bash
-pnpm install
-pnpm dev            # Chrome MV3 development build
-pnpm dev:firefox    # Firefox MV3 development build
-pnpm typecheck      # TypeScript type check
-pnpm test           # Vitest unit and component tests
-pnpm build          # Chrome MV3 production build
-pnpm build:firefox  # Firefox MV3 production build
+npm install
+npm run dev            # Chrome MV3 development build
+npm run dev:firefox    # Firefox MV3 development build
+npm run typecheck      # TypeScript type check
+npm test               # Vitest unit and component tests
+npm run build          # Chrome MV3 production build
+npm run build:firefox  # Firefox MV3 production build
 ```

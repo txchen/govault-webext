@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { ArrowLeft, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-vue-next";
-import { Separator } from "reka-ui";
 import type { TwoFactorChallenge, TwoFactorProvider } from "../../../src/core/api/client";
 import type { ServerEndpointInput, ServerPreset } from "../../../src/core/api/endpoints";
 import type { AccountSummary, BackendStatus } from "../../../src/core/backend/types";
@@ -42,7 +41,6 @@ const showPassword = ref(false);
 const twoFactorChallenge = ref<TwoFactorChallenge | null>(null);
 const selectedProvider = ref<TwoFactorProvider>(PROVIDER_AUTHENTICATOR);
 const twoFactorCode = ref("");
-const rememberDevice = ref(false);
 
 const newDeviceMessage = ref("");
 const newDeviceOtp = ref("");
@@ -102,7 +100,6 @@ async function submitLogin() {
               twoFactor: {
                 provider: selectedProvider.value,
                 token: twoFactorCode.value.trim(),
-                remember: rememberDevice.value,
               },
             }
           : {}),
@@ -235,7 +232,7 @@ async function resendNewDeviceCode() {
       />
     </div>
 
-    <Separator class="my-3 h-px w-full bg-[var(--gv-line)]" />
+    <div role="separator" class="my-3 h-px w-full bg-[var(--gv-line)]" />
 
     <div
       v-if="errorMessage"
@@ -374,11 +371,6 @@ async function resendNewDeviceCode() {
           required
         />
       </div>
-
-      <label class="flex cursor-pointer items-center gap-2 text-xs text-[var(--gv-fg2)]">
-        <input v-model="rememberDevice" type="checkbox" class="rounded accent-[var(--gv-accent)]" />
-        <span>Remember this device</span>
-      </label>
 
       <div class="flex items-center justify-between gap-2 pt-1">
         <button type="button" class="gv-btn-ghost" @click="resetToCredentials">

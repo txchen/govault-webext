@@ -326,7 +326,7 @@ Keep tests fast, behavior-focused, and layered under Vitest (`happy-dom`):
    - Wire `createInlineAutofillController` in `entrypoints/content.ts` and dismiss the overlay when `content/apply-fill` runs.
 6. **Tests and build verification**:
    - Add unit and DOM tests in `tests/autofill.test.ts`, `tests/inline-position.test.ts`, `tests/inline-overlay.test.ts`, `tests/backend.test.ts`, and `tests/session.test.ts`.
-   - Verify `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm build:firefox`, and check `content.js` size in both outputs.
+   - Verify `npm run typecheck`, `npm test`, `npm run build`, and `npm run build:firefox`, and check `content.js` size in both outputs.
 
 ### Acceptance Criteria
 
@@ -337,4 +337,4 @@ Keep tests fast, behavior-focused, and layered under Vitest (`happy-dom`):
 - [ ] **Security invariants**: Untrusted events (`isTrusted === false`) cannot trigger fills; `content/list-matches` and `content/fill-item` enforce `frameId === 0` and `sender.url`; `content/fill-item` re-verifies `revision` and `hidePasswords` and performs optional TOTP auto-copy + clipboard clear in background without sending TOTP codes to the page.
 - [ ] **Options toggle**: Disabling `inlineAutofillEnabled` immediately prevents the inline overlay from appearing.
 - [ ] **Bundle size budget**: Built `.output/chrome-mv3/content-scripts/content.js` and `.output/firefox-mv3/content-scripts/content.js` each stay **under 20 kB minified** with zero Vue or Tailwind imports.
-- [ ] **Quality checks**: `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm build:firefox` all pass cleanly.
+- [ ] **Quality checks**: `npm run typecheck`, `npm test`, `npm run build`, and `npm run build:firefox` all pass cleanly.

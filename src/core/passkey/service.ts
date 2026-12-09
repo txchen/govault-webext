@@ -63,7 +63,11 @@ export async function preparePasskeyCreate(
     return { action: "fallback" };
   }
 
-  if (!ctx.isStandaloneActive || !supportsEs256(req.pubKeyCredParams)) {
+  if (
+    !ctx.isStandaloneActive ||
+    !supportsEs256(req.pubKeyCredParams) ||
+    req.userVerification === "required"
+  ) {
     return { action: "fallback" };
   }
 
@@ -118,6 +122,10 @@ export async function createPasskey(
 
   if (!supportsEs256(req.pubKeyCredParams)) {
     throw new BackendError("INVALID_INPUT", "Unsupported public key algorithm.");
+  }
+
+  if (req.userVerification === "required") {
+    throw new BackendError("INVALID_INPUT", "User verification is required.");
   }
 
   if (!req.challenge || !req.userHandle) {
@@ -175,7 +183,7 @@ export async function preparePasskeyGet(
     return { action: "fallback" };
   }
 
-  if (!ctx.isStandaloneActive) {
+  if (!ctx.isStandaloneActive || req.userVerification === "required") {
     return { action: "fallback" };
   }
 
@@ -249,6 +257,10 @@ export async function assertPasskey(
 
   if (!ctx.isStandaloneActive) {
     throw new BackendError("INVALID_INPUT", "Passkeys require Standalone mode.");
+  }
+
+  if (req.userVerification === "required") {
+    throw new BackendError("INVALID_INPUT", "User verification is required.");
   }
 
   if (!req.challenge || !req.cipherId || !req.credentialId) {

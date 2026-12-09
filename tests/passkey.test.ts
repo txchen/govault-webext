@@ -251,6 +251,8 @@ describe("CBOR and WebAuthn crypto", () => {
     const expectedRpHash = await sha256(utf8Encode("example.com"));
     expect(Array.from(authData.subarray(0, 32))).toEqual(Array.from(expectedRpHash));
     expect(authData[32]).toBe(AUTH_DATA_FLAGS_CREATE);
+    expect(AUTH_DATA_FLAGS_CREATE).toBe(0x59);
+    expect(authData[32]! & 0x04).toBe(0);
     expect(new DataView(authData.buffer).getUint32(33, false)).toBe(0);
     expect(Array.from(authData.subarray(37, 53))).toEqual(new Array(16).fill(0));
     expect(new DataView(authData.buffer).getUint16(53, false)).toBe(16);
@@ -283,6 +285,8 @@ describe("CBOR and WebAuthn crypto", () => {
     const getAuthData = base64UrlDecode(assertion.authenticatorData);
     expect(getAuthData.byteLength).toBe(37);
     expect(getAuthData[32]).toBe(AUTH_DATA_FLAGS_GET);
+    expect(AUTH_DATA_FLAGS_GET).toBe(0x19);
+    expect(getAuthData[32]! & 0x04).toBe(0);
 
     const getClientDataBytes = base64UrlDecode(assertion.clientDataJSON);
     const signedInput = concatBytes(getAuthData, await sha256(getClientDataBytes));
@@ -1151,6 +1155,48 @@ describe("Closed Shadow DOM passkey modal and MAIN hook", () => {
       expect(origCreate).toHaveBeenCalledTimes(1);
       expect(postSpy).not.toHaveBeenCalled();
 
+      // userVerification: "required" pass-through (create & get)
+      await navigator.credentials.create({
+        publicKey: {
+          rp: { name: "Test" },
+          user: { id: new Uint8Array([1]), name: "u", displayName: "U" },
+          challenge: new Uint8Array([2]),
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          authenticatorSelection: { userVerification: "required" },
+        },
+      });
+      expect(origCreate).toHaveBeenCalledTimes(2);
+      expect(postSpy).not.toHaveBeenCalled();
+
+      await navigator.credentials.get({
+        publicKey: {
+          challenge: new Uint8Array([2]),
+          userVerification: "required",
+        },
+      });
+      expect(origGet).toHaveBeenCalledTimes(3);
+      expect(postSpy).not.toHaveBeenCalled();
+
+      // prf and largeBlob extension pass-through
+      await navigator.credentials.get({
+        publicKey: {
+          challenge: new Uint8Array([2]),
+          extensions: { prf: { eval: { first: new Uint8Array([1]) } } } as AuthenticationExtensionsClientInputs,
+        },
+      });
+      await navigator.credentials.create({
+        publicKey: {
+          rp: { name: "Test" },
+          user: { id: new Uint8Array([1]), name: "u", displayName: "U" },
+          challenge: new Uint8Array([2]),
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          extensions: { largeBlob: { support: "preferred" } } as AuthenticationExtensionsClientInputs,
+        },
+      });
+      expect(origGet).toHaveBeenCalledTimes(4);
+      expect(origCreate).toHaveBeenCalledTimes(3);
+      expect(postSpy).not.toHaveBeenCalled();
+
       // Ack timeout (500ms) -> native fallback
       const pendingPromise = navigator.credentials.get({
         publicKey: { challenge: new Uint8Array([9, 8, 7]) },
@@ -1159,7 +1205,7 @@ describe("Closed Shadow DOM passkey modal and MAIN hook", () => {
       await vi.advanceTimersByTimeAsync(500);
       const res = await pendingPromise;
       expect((res as { id: string }).id).toBe("native-get");
-      expect(origGet).toHaveBeenCalledTimes(3);
+      expect(origGet).toHaveBeenCalledTimes(5);
     } finally {
       uninstall();
       postSpy.mockRestore();

@@ -10,7 +10,7 @@ import {
   Unlock,
   Unplug,
 } from "lucide-vue-next";
-import { generatePairingCode } from "../../../src/core/backend/native-bridge";
+import { generatePairingCode } from "../../../src/core/backend/pairing-code";
 import type { BackendStatus } from "../../../src/core/backend/types";
 import BrandEmblem from "../../../src/ui/BrandEmblem.vue";
 import { openOptionsPage, sendRequest } from "../../../src/ui/runtime";

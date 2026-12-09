@@ -467,4 +467,122 @@ describe("vault write operations", () => {
     expect(deleteRes.ok).toBe(true);
     expect(onStateChange).toHaveBeenCalledTimes(2);
   });
+
+  it("retains a concurrently saved item in both live cache and snapshot when sync runs in parallel", async () => {
+    const userKey = generateSymmetricKey();
+    const existingCipher = await encryptCipher(
+      {
+        id: "cipher-existing",
+        type: CipherType.Login,
+        name: "Existing",
+        login: { username: "old", password: "pw", uris: [{ uri: "https://old.example.com" }] },
+      },
+      userKey,
+    );
+
+    let releaseSync!: () => void;
+    const syncReached = new Promise<void>((resolve) => {
+      releaseSync = resolve;
+    });
+    let releaseSyncResponse!: () => void;
+    const syncGate = new Promise<void>((resolve) => {
+      releaseSyncResponse = resolve;
+    });
+
+    const fetchFn: FetchLike = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/sync")) {
+        releaseSync();
+        await syncGate;
+        return jsonResponse({
+          profile: { id: TEST_ACCOUNT_ID, email: TEST_EMAIL, organizations: [] },
+          ciphers: [existingCipher],
+          collections: [],
+          folders: [],
+          policies: [],
+          domains: null,
+        });
+      }
+      if (url.endsWith("/api/ciphers") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse({
+          id: "cipher-concurrent",
+          revisionDate: "2026-04-01T00:00:00.000Z",
+          ...body,
+        });
+      }
+      throw new Error(`Unexpected fetch: ${init?.method} ${url}`);
+    };
+
+    const { backend, snapshotStore } = await setupUnlockedBackend({
+      userKey,
+      ciphers: [existingCipher],
+      fetch: fetchFn,
+    });
+
+    const syncPromise = backend.sync();
+    await syncReached;
+
+    await backend.createLogin({
+      name: "Concurrent Save",
+      username: "alice",
+      password: "new-password",
+      uris: [{ uri: "https://new.example.com" }],
+    });
+
+    releaseSyncResponse();
+    await syncPromise;
+
+    const live = await backend.getCipher("cipher-concurrent");
+    expect(live.name).toBe("Concurrent Save");
+
+    const stored = await snapshotStore.load();
+    expect(stored?.syncPayload?.ciphers?.some((c) => c.id === "cipher-concurrent")).toBe(true);
+
+    // Also verify a save completing while sync() is already inside snapshot save / cache decryption.
+    let createCounter = 0;
+    const parallelFetch: FetchLike = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/sync")) {
+        return jsonResponse({
+          profile: { id: TEST_ACCOUNT_ID, email: TEST_EMAIL, organizations: [] },
+          ciphers: [existingCipher],
+          collections: [],
+          folders: [],
+          policies: [],
+          domains: null,
+        });
+      }
+      if (url.endsWith("/api/ciphers") && init?.method === "POST") {
+        createCounter++;
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse({
+          id: `cipher-parallel-${createCounter}`,
+          revisionDate: "2026-04-02T00:00:00.000Z",
+          ...body,
+        });
+      }
+      throw new Error(`Unexpected fetch: ${init?.method} ${url}`);
+    };
+
+    const second = await setupUnlockedBackend({
+      userKey,
+      ciphers: [existingCipher],
+      fetch: parallelFetch,
+    });
+    await second.backend.getCipher("cipher-existing");
+    await Promise.all([
+      second.backend.sync(),
+      second.backend.createLogin({
+        name: "Parallel Save",
+        username: "bob",
+        password: "pw2",
+        uris: [{ uri: "https://parallel.example.com" }],
+      }),
+    ]);
+
+    expect((await second.backend.getCipher("cipher-parallel-1")).name).toBe("Parallel Save");
+    const secondStored = await second.snapshotStore.load();
+    expect(secondStored?.syncPayload?.ciphers?.some((c) => c.id === "cipher-parallel-1")).toBe(true);
+  });
 });

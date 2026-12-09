@@ -13,7 +13,6 @@ import {
   Star,
   Wand2,
 } from "lucide-vue-next";
-import { Separator } from "reka-ui";
 import type { CipherDetail, TotpCode } from "../../../src/core/backend/types";
 import ItemEmblem from "../../../src/ui/ItemEmblem.vue";
 import { copyToClipboard, sendRequest } from "../../../src/ui/runtime";
@@ -154,7 +153,7 @@ function handleRepromptVerified() {
   repromptVerified.value = true;
   repromptOpen.value = false;
   const current = cipher.value;
-  if (current?.hasTotp && !totp.value) {
+  if (current?.hasTotp && !current.passwordHidden && !totp.value) {
     void refreshTotp(current.id).then(() => {
       if (!unmounted && props.cipherId === current.id) {
         startTotpTicker(current.id);
@@ -307,7 +306,7 @@ async function loadCipher(id: string) {
       return;
     }
     cipher.value = detail;
-    if (detail.hasTotp && !detail.reprompt) {
+    if (detail.hasTotp && !detail.passwordHidden && !detail.reprompt) {
       await refreshTotp(id);
       if (unmounted || props.cipherId !== id) {
         return;
@@ -451,8 +450,9 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <Separator
+          <div
             v-if="cipher.username && (cipher.password !== undefined || isPasswordHidden)"
+            role="separator"
             class="h-px w-full bg-[var(--gv-line-soft)]"
           />
 
@@ -497,9 +497,9 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <Separator v-if="cipher.hasTotp" class="h-px w-full bg-[var(--gv-line-soft)]" />
+          <div v-if="cipher.hasTotp && !isPasswordHidden" role="separator" class="h-px w-full bg-[var(--gv-line-soft)]" />
 
-          <div v-if="cipher.hasTotp" class="flex items-center justify-between gap-2 px-3 py-2">
+          <div v-if="cipher.hasTotp && !isPasswordHidden" class="flex items-center justify-between gap-2 px-3 py-2">
             <div class="min-w-0">
               <div class="text-[11px] font-medium text-[var(--gv-fg2)]">
                 Verification code (TOTP)
