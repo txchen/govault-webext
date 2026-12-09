@@ -55,6 +55,15 @@ npm run dev:firefox    # Firefox MV3 with hot reload
 
 Desktop Native Bridge pairing with unpacked Chromium builds uses `npm run dev` (native host `dev.txchen.govault.dev` and `GOVAULT_DEV_CHROMIUM_EXTENSION_ID`) until a production Chrome Web Store extension ID is registered.
 
+## Packaging for Stores
+
+Build release ZIP archives in `.output/`:
+
+```bash
+npm run zip            # Chrome Web Store archive (.output/govault-webext-*-chrome.zip)
+npm run zip:firefox    # Firefox AMO archive and source archive (.output/govault-webext-*-firefox.zip, *-sources.zip)
+```
+
 ## Verification
 
 Run the standard checks from the repository root:
@@ -64,7 +73,13 @@ npm run typecheck      # TypeScript type check
 npm test               # Vitest unit and component tests
 npm run build          # Chrome MV3 production build
 npm run build:firefox  # Firefox MV3 production build
+npm run zip            # Chrome MV3 release zip
+npm run zip:firefox    # Firefox MV3 release zip + AMO sources zip
 ```
+
+## Privacy
+
+GoVault collects zero telemetry, analytics, or tracking data. See the [Privacy Policy](PRIVACY.md) for details.
 
 ## License and Trademarks
 

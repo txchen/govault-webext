@@ -4,6 +4,9 @@ import { defineConfig } from "wxt";
 export default defineConfig({
   manifestVersion: 3,
   modules: ["@wxt-dev/module-vue"],
+  zip: {
+    excludeSources: ["docs/**"],
+  },
   vite: () => ({
     plugins: [
       tailwindcss(),
@@ -27,7 +30,8 @@ export default defineConfig({
   }),
   manifest: ({ browser, mode }) => ({
     name: "GoVault",
-    description: "Open-source password manager extension.",
+    description:
+      "Fast, open-source password manager with autofill, TOTP, and passkeys for Bitwarden and Vaultwarden servers.",
     action: {
       default_icon: {
         16: "icon/16.png",
