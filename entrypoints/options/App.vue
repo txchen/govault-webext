@@ -27,6 +27,9 @@ import type { UriMatchMode } from "../../src/core/uri/match";
 import BrandEmblem from "../../src/ui/BrandEmblem.vue";
 import {
   formatServerHost,
+  hasNativeMessagingPermission,
+  needsNativeMessagingReload,
+  reloadExtension,
   requestNativeMessagingPermission,
   sendRequest,
   subscribeStatusChanged,
@@ -263,7 +266,9 @@ async function selectMode(mode: BackendMode) {
   switchingMode.value = true;
   message.value = null;
   try {
+    let hadNativePermission = false;
     if (mode === "native-bridge") {
+      hadNativePermission = await hasNativeMessagingPermission();
       const granted = await requestNativeMessagingPermission();
       if (!granted) {
         message.value = {
@@ -275,6 +280,12 @@ async function selectMode(mode: BackendMode) {
     }
     status.value = await sendRequest({ type: "bridge/set-mode", mode });
     settings.value = { ...settings.value, backendMode: mode };
+    if (mode === "native-bridge" && !hadNativePermission && needsNativeMessagingReload()) {
+      // Chrome MV3 does not expose runtime.connectNative in already-running contexts after the
+      // first optional_permissions grant until the extension reloads.
+      reloadExtension();
+      return;
+    }
     message.value = {
       kind: "info",
       text:

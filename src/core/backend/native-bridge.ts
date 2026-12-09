@@ -540,7 +540,13 @@ export class NativeBridgeBackend implements VaultBackend {
     let port: NativePort;
     try {
       port = this.connectNative(this.hostName);
-    } catch {
+    } catch (err) {
+      if (err instanceof TypeError) {
+        throw new NativeBridgeError(
+          "DISCONNECTED",
+          "Native messaging is initializing. Reopen GoVault Settings or reload the extension to connect.",
+        );
+      }
       throw new NativeBridgeError("DISCONNECTED");
     }
     this.port = port;

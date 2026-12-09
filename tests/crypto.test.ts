@@ -342,7 +342,14 @@ describe("cipher and folder encryption/decryption", () => {
       data: "2.sealedV2Payload==|ciphertext==|mac==",
     };
 
+    const legacyJsonDataCipher: CipherRecord = {
+      ...v1Cipher,
+      id: "cipher-legacy-json-data",
+      data: '{"Name":"2.iv==|ct==|mac==","Notes":null}',
+    };
+
     expect(isUnsupportedV2Cipher(v1Cipher)).toBe(false);
+    expect(isUnsupportedV2Cipher(legacyJsonDataCipher)).toBe(false);
     expect(isUnsupportedV2Cipher(v2Cipher)).toBe(true);
 
     await expect(decryptCipher(v2Cipher, userKey)).rejects.toMatchObject({

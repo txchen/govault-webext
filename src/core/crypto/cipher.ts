@@ -209,7 +209,15 @@ const SSH_KEY_ENCRYPTED_FIELDS = ["privateKey", "publicKey", "keyFingerprint"] a
 const FIELD_ENCRYPTED_FIELDS = ["name", "value"] as const;
 
 export function isUnsupportedV2Cipher(cipher: CipherRecord): boolean {
-  return typeof cipher.data === "string" && cipher.data.length > 0;
+  if (typeof cipher.data !== "string") {
+    return false;
+  }
+  const trimmed = cipher.data.trim();
+  // Bitwarden Cloud returns a legacy JSON-encoded `data` string alongside v1 fields on cipher responses.
+  if (trimmed.length === 0 || trimmed.startsWith("{")) {
+    return false;
+  }
+  return true;
 }
 
 type StringTransform = (value: string) => Promise<string>;

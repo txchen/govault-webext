@@ -13,6 +13,8 @@ export interface ActiveTabInfo {
 interface ExtensionRuntimeLike {
   runtime?: {
     sendMessage(message: unknown): Promise<unknown>;
+    connectNative?: (application: string) => unknown;
+    reload?: () => void;
     openOptionsPage?: () => Promise<void> | void;
     onMessage?: {
       addListener(listener: (message: unknown) => void): void;
@@ -87,6 +89,18 @@ export async function getActiveTab(): Promise<ActiveTabInfo | null> {
   return { id: tab.id, url: tab.url };
 }
 
+export async function hasNativeMessagingPermission(): Promise<boolean> {
+  const permissions = getExtensionApi().permissions;
+  if (!permissions?.contains) {
+    return false;
+  }
+  try {
+    return await permissions.contains({ permissions: ["nativeMessaging"] });
+  } catch {
+    return false;
+  }
+}
+
 export async function requestNativeMessagingPermission(): Promise<boolean> {
   const permissions = getExtensionApi().permissions;
   if (!permissions?.request) {
@@ -97,6 +111,15 @@ export async function requestNativeMessagingPermission(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function needsNativeMessagingReload(): boolean {
+  const runtime = getExtensionApi().runtime;
+  return Boolean(runtime && typeof runtime.connectNative !== "function");
+}
+
+export function reloadExtension(): void {
+  getExtensionApi().runtime?.reload?.();
 }
 
 export function openOptionsPage(): void {

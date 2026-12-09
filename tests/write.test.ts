@@ -211,6 +211,7 @@ describe("vault write operations", () => {
       collectionIds: ["col-1"],
       encryptedFor: "other-user-id",
       attachments: [{ id: "att-1", fileName: "2.file|name|mac" }],
+      data: '{"Name":"2.stale|data|mac"}',
       key: wrappedCipherKey,
       revisionDate: "2026-01-01T00:00:00.000Z",
       name: "Old Name",
@@ -264,6 +265,7 @@ describe("vault write operations", () => {
     const wireUpdate = capturedUpdate as unknown as Record<string, unknown>;
     expect(wireUpdate.encryptedFor).toBe(TEST_ACCOUNT_ID);
     expect("attachments" in wireUpdate).toBe(false);
+    expect("data" in wireUpdate).toBe(false);
     expect(wireUpdate.key).toBe(wrappedCipherKey);
     expect(wireUpdate.organizationId).toBe("org-1");
     expect(wireUpdate.customTopLevel).toEqual({ preserved: true });

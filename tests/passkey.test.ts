@@ -697,6 +697,104 @@ describe("End-to-end Standalone passkey protocol", () => {
       expect(repromptAssert.error.code).toBe("REPROMPT_REQUIRED");
     }
   });
+
+  it("strips legacy JSON data field from PUT /api/ciphers/{id} when saving passkey to an existing login", async () => {
+    const userKey = generateSymmetricKey();
+    const existingCipher = await encryptCipher(
+      {
+        id: "cipher-legacy-data",
+        type: CipherType.Login,
+        name: "Example Login",
+        data: '{"Name":"2.stale|data|mac"}',
+        revisionDate: "2026-04-01T10:00:00.000Z",
+        login: {
+          username: "alice@example.com",
+          password: "secret",
+          uris: [{ uri: "https://example.com/login" }],
+        },
+      },
+      userKey,
+    );
+
+    let capturedPut: Record<string, unknown> | null = null;
+    const fetchFn: FetchLike = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/ciphers/cipher-legacy-data") && init?.method === "PUT") {
+        capturedPut = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse({
+          id: "cipher-legacy-data",
+          revisionDate: "2026-04-01T12:00:00.000Z",
+          ...capturedPut,
+        });
+      }
+      throw new Error(`Unexpected fetch: ${init?.method} ${url}`);
+    };
+
+    const local = createMemoryStorage();
+    const sessionMem = createMemoryStorage();
+    const snapshotStore = new SnapshotStore(local);
+    const sessionStore = new SessionStore(sessionMem);
+    const settingsStore = new SettingsStore(local);
+    const endpoints = resolveEndpoints("https://vault.example.com");
+    const accountId = "acct-1";
+
+    await snapshotStore.save({
+      accountId,
+      email: "alice@example.com",
+      endpoints,
+      deviceIdentifier: "dev-1",
+      kdf: { type: 0, iterations: 600000 },
+      protectedKey: "2.dummy|key|mac",
+      refreshToken: "refresh-1",
+      lastSyncAt: "2026-04-01T00:00:00.000Z",
+      syncPayload: {
+        profile: { id: accountId, email: "alice@example.com", key: "2.dummy|key|mac", organizations: [] },
+        folders: [],
+        collections: [],
+        policies: [],
+        ciphers: [existingCipher],
+      },
+    });
+    await sessionStore.save({
+      accountKey: makeAccountKey(endpoints.baseUrl, accountId),
+      accountId,
+      userKey,
+      orgKeys: new Map<string, SymmetricKey>(),
+      accessToken: "access-1",
+    });
+
+    const backend = new StandaloneBackend({
+      snapshotStore,
+      sessionStore,
+      settingsStore,
+      deviceType: 2,
+      fetch: fetchFn,
+    });
+
+    const generated = await generatePasskeyCredential({
+      rpId: "example.com",
+      rpName: "Example",
+      origin: "https://example.com",
+      challenge: base64UrlEncode(utf8Encode("chal-put")),
+      userHandleBase64Url: base64UrlEncode(utf8Encode("uh-put")),
+      userName: "alice@example.com",
+      userDisplayName: "Alice",
+      discoverable: true,
+    });
+
+    const saved = await backend.savePasskeyCredential({
+      targetCipherId: "cipher-legacy-data",
+      name: "Example Login",
+      username: "alice@example.com",
+      origin: "https://example.com",
+      credential: generated.credential,
+    });
+
+    expect(capturedPut).not.toBeNull();
+    expect("data" in (capturedPut as unknown as Record<string, unknown>)).toBe(false);
+    expect(saved.passkeys).toHaveLength(1);
+    expect(saved.passkeys?.[0]?.credentialId).toBe(generated.credential.credentialId);
+  });
 });
 
 describe("Closed Shadow DOM passkey modal and MAIN hook", () => {

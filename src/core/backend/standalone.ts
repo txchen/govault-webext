@@ -1287,7 +1287,8 @@ export class StandaloneBackend implements VaultBackend {
       unlocked.session.userKey,
       unlocked.session.orgKeys,
     );
-    const { id: _cipherId, attachments: _attachments, ...payload } = encrypted;
+    // Strip server-generated legacy `data` JSON so Bitwarden Cloud does not overwrite updated v1 fields.
+    const { id: _cipherId, attachments: _attachments, data: _legacyData, ...payload } = encrypted;
 
     const serverUpdated = await this.runAuthenticated(unlocked, epoch, (api, token) =>
       api.updateCipher(token, id, payload),
@@ -1474,7 +1475,8 @@ export class StandaloneBackend implements VaultBackend {
         unlocked.session.userKey,
         unlocked.session.orgKeys,
       );
-      const { id: _cipherId, attachments: _attachments, ...payload } = encrypted;
+      // Strip server-generated legacy `data` JSON so Bitwarden Cloud does not overwrite updated v1 fields.
+      const { id: _cipherId, attachments: _attachments, data: _legacyData, ...payload } = encrypted;
       const serverUpdated = await this.runAuthenticated(unlocked, epoch, (api, token) =>
         api.updateCipher(token, id, payload),
       );
