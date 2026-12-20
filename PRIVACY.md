@@ -2,7 +2,7 @@
 
 **Last updated:** December 2026
 
-GoVault WebExtension ("GoVault") is an open-source, MIT-licensed password manager extension for Chrome and Firefox. GoVault protects your vault data and does not collect personal information.
+GoVault WebExtension ("GoVault") is an open-source, MITNC-1.0-licensed password manager extension for Chrome and Firefox. GoVault protects your vault data and does not collect personal information.
 
 ## What GoVault Does Not Collect
 
@@ -29,7 +29,7 @@ You can remove all data stored by GoVault at any time:
 
 ## Open Source and Verification
 
-GoVault WebExtension is an independent clean-room implementation under the MIT License. You can inspect the complete source code at:
+GoVault WebExtension is an independent clean-room implementation under [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`). You can inspect the complete source code at:
 
 - Repository: https://github.com/txchen/govault-webext
 - Issues and support: https://github.com/txchen/govault-webext/issues

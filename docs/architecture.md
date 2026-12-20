@@ -2,7 +2,7 @@
 
 ## 1. Goal and Scope
 
-GoVault WebExtension is a clean-room, MIT-licensed browser extension for Chrome and Firefox (Manifest V3). It connects directly to Bitwarden Cloud (US and EU) and self-hosted Vaultwarden in **Standalone mode**, and leaves a clean backend boundary to connect to GoVault Desktop in **Native Bridge mode** later.
+GoVault WebExtension is a clean-room, MITNC-1.0-licensed browser extension for Chrome and Firefox (Manifest V3). It connects directly to Bitwarden Cloud (US and EU) and self-hosted Vaultwarden in **Standalone mode**, and leaves a clean backend boundary to connect to GoVault Desktop in **Native Bridge mode** later.
 
 Phase 1 delivers a working, secure Standalone extension with login, sync, offline cache, TOTP for all accounts, URI matching, popup vault access, keyboard shortcut autofill, and context-menu autofill. Phase 2 adds inline Shadow DOM overlays, save/update prompts, generator tools, multi-account support, and Native Bridge integration.
 
@@ -32,7 +32,7 @@ All business logic lives in pure TypeScript modules under `src/core/` and `src/a
 ```text
 govault-webext/
   AGENTS.md
-  LICENSE                         # MIT
+  LICENSE                         # MITNC-1.0
   package.json
   package-lock.json
   tsconfig.json
@@ -353,7 +353,7 @@ Align URI matching with `govault/internal/vaultcore/uri` and Bitwarden match rul
 **Scope**
 - Initialize `npm` project with WXT, Vue 3, strict TypeScript, Tailwind CSS, `lucide-vue-next`, Vitest, and `@vue/test-utils`.
 - Configure `wxt.config.ts` with Chrome MV3 and Firefox MV3 targets, Gecko production/dev IDs, manifest permissions, `optional_permissions: ["nativeMessaging"]`, keyboard commands, and `wasm-unsafe-eval` CSP.
-- Add MIT `LICENSE` and `.gitignore`.
+- Add MITNC-1.0 `LICENSE` and `.gitignore`.
 - Create minimal entrypoints (`background.ts`, `content.ts`, `popup/`, `options/`) and a fast Vitest smoke test.
 
 **Acceptance Criteria**

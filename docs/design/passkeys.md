@@ -2,7 +2,7 @@
 
 ## 1. Goal and Scope
 
-Phase 3 Slice 1 adds clean-room, MIT-licensed Passkeys (WebAuthn Level 2 and Level 3) support to GoVault WebExtension for Chrome MV3 and Firefox MV3 (128+).
+Phase 3 Slice 1 adds clean-room, MITNC-1.0-licensed Passkeys (WebAuthn Level 2 and Level 3) support to GoVault WebExtension for Chrome MV3 and Firefox MV3 (128+).
 
 ### Goals
 

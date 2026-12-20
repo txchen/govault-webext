@@ -8,7 +8,7 @@ This document contains copy-paste text for Chrome Web Store and Firefox Add-ons 
 
 - **Name:** GoVault
 - **Category:** Productivity
-- **License:** MIT (clean-room, open-source)
+- **License:** MITNC-1.0 (clean-room, open-source)
 - **Homepage URL:** `https://github.com/txchen/govault-webext`
 - **Privacy Policy URL:** `https://github.com/txchen/govault-webext/blob/master/PRIVACY.md`
 - **Support URL:** `https://github.com/txchen/govault-webext/issues`
@@ -38,7 +38,7 @@ Key features:
 - Master-password reprompt and blocked domains: Protect sensitive items with a master-password check and disable overlays on chosen domains.
 - Privacy first: Zero telemetry, zero analytics, zero tracking. All vault encryption runs locally with Web Crypto and bundled Argon2id WebAssembly.
 
-GoVault is an independent, clean-room MIT-licensed project. It is not affiliated with or endorsed by Bitwarden, Inc.
+GoVault is an independent, clean-room MITNC-1.0-licensed project. It is not affiliated with or endorsed by Bitwarden, Inc.
 ```
 
 ---
@@ -142,6 +142,6 @@ Notes for reviewers:
    - `content-scripts/content.js` runs in the isolated world to provide Shadow DOM inline autofill, save/update prompts, and one-click form filling.
    - `content-scripts/passkey-main.js` (MAIN world) and `content-scripts/passkey-bridge.js` (isolated world) run on `https://*/*` and `http://localhost/*` (`all_frames: false`) to intercept `navigator.credentials.create` / `.get` for vault-backed passkeys when passkeys are enabled in settings.
 
-4. Clean-room MIT implementation:
-   All source code is an original, clean-room MIT-licensed TypeScript/Vue 3 codebase built with WXT and Vite.
+4. Clean-room MITNC-1.0 implementation:
+   All source code is an original, clean-room MITNC-1.0-licensed TypeScript/Vue 3 codebase built with WXT and Vite.
 ```

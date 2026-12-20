@@ -1,6 +1,9 @@
 # GoVault WebExtension
 
-GoVault WebExtension is a clean-room, MIT-licensed browser extension for Chrome and Firefox (Manifest V3). It connects directly to Bitwarden Cloud (US and EU) and self-hosted Vaultwarden in **Standalone mode**, or delegates vault access to GoVault Desktop in **Native Bridge mode**.
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
+
+GoVault WebExtension is a clean-room, MITNC-1.0-licensed browser extension for Chrome and Firefox (Manifest V3). It connects directly to Bitwarden Cloud (US and EU) and self-hosted Vaultwarden in **Standalone mode**, or delegates vault access to GoVault Desktop in **Native Bridge mode**.
 
 ## Highlights
 
@@ -83,4 +86,4 @@ GoVault collects zero telemetry, analytics, or tracking data. See the [Privacy P
 
 ## License and Trademarks
 
-GoVault WebExtension is an independent clean-room implementation released under the [MIT License](LICENSE). It contains no GPL code and does not use Bitwarden trademarks, names, or logos in its branding or assets.
+GoVault WebExtension is an independent clean-room implementation released under [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`). It contains no GPL code and does not use Bitwarden trademarks, names, or logos in its branding or assets.

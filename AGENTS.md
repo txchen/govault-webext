@@ -1,6 +1,6 @@
 # GoVault WebExtension Agent Guide
 
-GoVault WebExtension is a clean-room, MIT-licensed, cross-browser password manager extension compatible with Bitwarden and Vaultwarden.
+GoVault WebExtension is a clean-room, MITNC-1.0-licensed, cross-browser password manager extension compatible with Bitwarden and Vaultwarden.
 
 ## Documentation Pointers
 
@@ -37,7 +37,7 @@ GoVault WebExtension is a clean-room, MIT-licensed, cross-browser password manag
 ### Language
 - Write all documentation, code identifiers, comments, and commit messages in plain English informed by ASD-STE100 principles: common words, short sentences, active voice, and consistent technical terms.
 
-### Clean-Room MIT License
+### Clean-Room MITNC-1.0 License
 - Never copy GPL v3.0 code from `bitwarden/clients`.
 - Never read or touch `bitwarden_license/`.
 - Do not use Bitwarden names, trademarks, or logos in UI, assets, or branding. Use GoVault branding only.
